@@ -8,8 +8,27 @@
   requests in total, with the User-Agent from SPEC.md. Tests must run offline.
 - Respect the WA7BNM Terms of Use described in SPEC.md (attribution on the public page, ICS on a
   private token path only).
-- Keep dependencies to the allowed list in SPEC.md.
-- Code style: type hints, small modules (`fetch.py`, `parse.py`, `filters.py`, `render.py`,
-  `ics.py`, `server.py`, `main.py`), no global state besides config.
+- Keep dependencies to the allowed list in SPEC.md. No frontend frameworks, CDNs, external fonts or
+  scripts; the page's JS is small inline vanilla JS.
+- Code style: type hints, no global state besides config. Layout:
+
+  ```
+  src/lzcc/
+    fetch.py      # HTTP client, User-Agent, ETag/If-Modified-Since, raw response cache
+    details.py    # contest detail pages: 7-day cache per ID, rate limit, request cap
+    parse.py      # 5-week, 8-day and detail page parsers, time windows
+    filters.py    # both filter stages, normalisation, include.always, manual tags
+    ics.py        # private ICS feed
+    render.py     # HTML rendering (bg + en), Google Calendar links
+    server.py     # read-only HTTP server, /healthz, security headers
+    main.py       # refresh loop and wiring
+  templates/      # Jinja2 templates (no UI text hard-coded here)
+  i18n/bg.yaml    # all UI strings, Bulgarian
+  i18n/en.yaml    # all UI strings, English (same keys as bg.yaml)
+  tests/          # pytest + tests/fixtures/
+  ```
+
+- UI text: every string the visitor sees comes from `i18n/*.yaml`; both files must have the same
+  keys (a test checks it).
 - Every change: `pytest` passes before you finish. Mention in the PR what you could not test.
 - Do not touch anything outside this repository.
