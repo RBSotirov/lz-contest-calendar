@@ -1,0 +1,203 @@
+/*
+ * lz-contest-calendar styles. System fonts only, no imports, no external URLs.
+ * Inlined byte-for-byte by the server.
+ *
+ * Contrast checked (WCAG relative luminance, all >= 4.5:1 for text, >= 3:1 for UI borders):
+ *   light: text #1a1d21 on #ffffff 16.9, on card #f3f5f8 15.5; muted #4a5563 on #ffffff 7.6,
+ *          on card 6.9; link/accent #0b5cad on #ffffff 6.7, on card 6.1; white on accent 6.7;
+ *          mode chips CW #6b3a00/#fde8c8 7.9, SSB #0b3d6e/#d6eafd 8.9, DIGITAL #14532d/#dff5e1 7.9,
+ *          RTTY #46207a/#eadcfa 9.2; live badge #14532d/#dff5e1 7.9; soon badge #0b3d6e/#e0ecf9 9.2;
+ *          review marker #5c4400/#fff1c2 8.2.
+ *   dark:  text #e8ebef on #12151a 15.3, on card #1c2128 13.5; muted #a9b3bf on #12151a 8.6,
+ *          on card 7.6; accent #8ec1ff on #12151a 9.8, on card 8.7; #0b1220 on accent 10.0;
+ *          mode chips CW #ffd9a0/#4a2d00 9.4, SSB #bfe0ff/#0e3558 9.2, DIGITAL #bfeccb/#12401f 9.0,
+ *          RTTY #e0ccff/#3a1f5e 9.3; live badge #bfeccb/#12401f 9.0; soon badge #8ec1ff/#1d3552 6.7;
+ *          review marker #ffe9a8/#4d3b00 9.0.
+ * Mode chips always carry their text label, so colour is never the only signal.
+ */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --card: #f3f5f8;
+  --text: #1a1d21;
+  --muted: #4a5563;
+  --accent: #0b5cad;
+  --on-accent: #ffffff;
+  --border: #6b7686;
+  --soft-border: #d5dae1;
+  --cw-bg: #fde8c8; --cw-fg: #6b3a00;
+  --ssb-bg: #d6eafd; --ssb-fg: #0b3d6e;
+  --digital-bg: #dff5e1; --digital-fg: #14532d;
+  --rtty-bg: #eadcfa; --rtty-fg: #46207a;
+  --live-bg: #dff5e1; --live-fg: #14532d;
+  --soon-bg: #e0ecf9; --soon-fg: #0b3d6e;
+  --review-bg: #fff1c2; --review-fg: #5c4400;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #12151a;
+    --card: #1c2128;
+    --text: #e8ebef;
+    --muted: #a9b3bf;
+    --accent: #8ec1ff;
+    --on-accent: #0b1220;
+    --border: #8a95a3;
+    --soft-border: #2c343e;
+    --cw-bg: #4a2d00; --cw-fg: #ffd9a0;
+    --ssb-bg: #0e3558; --ssb-fg: #bfe0ff;
+    --digital-bg: #12401f; --digital-fg: #bfeccb;
+    --rtty-bg: #3a1f5e; --rtty-fg: #e0ccff;
+    --live-bg: #12401f; --live-fg: #bfeccb;
+    --soon-bg: #1d3552; --soon-fg: #8ec1ff;
+    --review-bg: #4d3b00; --review-fg: #ffe9a8;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12151a;
+  --card: #1c2128;
+  --text: #e8ebef;
+  --muted: #a9b3bf;
+  --accent: #8ec1ff;
+  --on-accent: #0b1220;
+  --border: #8a95a3;
+  --soft-border: #2c343e;
+  --cw-bg: #4a2d00; --cw-fg: #ffd9a0;
+  --ssb-bg: #0e3558; --ssb-fg: #bfe0ff;
+  --digital-bg: #12401f; --digital-fg: #bfeccb;
+  --rtty-bg: #3a1f5e; --rtty-fg: #e0ccff;
+  --live-bg: #12401f; --live-fg: #bfeccb;
+  --soon-bg: #1d3552; --soon-fg: #8ec1ff;
+  --review-bg: #4d3b00; --review-fg: #ffe9a8;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+header, main, footer {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  justify-content: space-between;
+}
+
+h1 { font-size: 1.4rem; margin: 0; }
+.muted { color: var(--muted); font-size: 0.875rem; }
+
+#lang-switch a { margin-right: 0.5rem; font-weight: 600; }
+#lang-switch a[aria-current="true"] { color: var(--text); text-decoration: none; }
+
+button, input[type="search"] {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.3rem 0.75rem;
+}
+button { cursor: pointer; }
+
+/* filter bar */
+#filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+#filters[hidden], #empty[hidden], .day[hidden], .card[hidden] { display: none; }
+button.chip[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+/* legend */
+.legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+
+/* day groups: single column on phones, two or three columns on wider screens */
+.day-title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 0.5rem 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--soft-border);
+  font-size: 1.05rem;
+}
+.cards {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  padding: 0.75rem 0 1.25rem;
+}
+@media (min-width: 700px) {
+  .cards { grid-template-columns: repeat(2, 1fr); }
+}
+@media (min-width: 1050px) {
+  .cards { grid-template-columns: repeat(3, 1fr); }
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--soft-border);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  min-width: 0;
+}
+.card summary { cursor: pointer; list-style-position: outside; }
+.card .name { font-weight: 700; overflow-wrap: anywhere; }
+.card .times { color: var(--muted); font-size: 0.9rem; }
+.card .links { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin-top: 0.5rem; }
+
+/* chips and badges: text label always present */
+.mode, .band, .tag, .badge, .review {
+  display: inline-block;
+  margin: 0.25rem 0.25rem 0 0;
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.band, .tag { background: transparent; color: var(--muted); border-color: var(--soft-border); font-weight: 500; }
+.mode[data-mode="CW"] { background: var(--cw-bg); color: var(--cw-fg); }
+.mode[data-mode="SSB"] { background: var(--ssb-bg); color: var(--ssb-fg); }
+.mode[data-mode="DIGITAL"] { background: var(--digital-bg); color: var(--digital-fg); }
+.mode[data-mode="RTTY"] { background: var(--rtty-bg); color: var(--rtty-fg); }
+.badge[data-state="live"] { background: var(--live-bg); color: var(--live-fg); }
+.badge[data-state="soon"] { background: var(--soon-bg); color: var(--soon-fg); }
+.badge:empty { display: none; }
+.review { background: var(--review-bg); color: var(--review-fg); }
+
+#empty { padding: 2rem 0; text-align: center; color: var(--muted); }
+
+footer { color: var(--muted); font-size: 0.875rem; border-top: 1px solid var(--soft-border); margin-top: 1rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto; transition: none; animation: none; }
+}

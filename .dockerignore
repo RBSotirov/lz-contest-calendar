@@ -1,0 +1,12 @@
+.env
+config.yaml
+cache/
+data/
+public/
+.git
+.worca-cc
+__pycache__
+*.pyc
+.pytest_cache
+.env.*
+.venv/

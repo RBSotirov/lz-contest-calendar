@@ -1,0 +1,59 @@
+lang_name: "Български"
+lang_code: "bg"
+weekdays: ["понеделник", "вторник", "сряда", "четвъртък", "петък", "събота", "неделя"]
+months: ["яну", "фев", "мар", "апр", "май", "юни", "юли", "авг", "сеп", "окт", "ное", "дек"]
+today: "Днес"
+tomorrow: "Утре"
+badge:
+  live_now: "в ход"
+  starts_in: "започва след {n} {unit}"
+  min: "мин"
+  h: "ч"
+  d: "дни"
+duration: "Продължителност"
+utc: "UTC"
+local: "Местно време (София)"
+needs_review: "Непълни данни — провери"
+tags_label: "Етикети"
+modes_label: "Видове работа"
+bands_label: "Обхвати"
+exchange_label: "Обмен"
+sponsor_label: "Организатор"
+links:
+  rules: "Правила / сайт"
+  wa7bnm_details: "Детайли в WA7BNM"
+  gcal: "Добави в Google Calendar"
+header:
+  title_default: "Календар на радиолюбителските състезания"
+  last_refresh: "Последно обновяване"
+  lang_switch_label: "Език"
+  theme_toggle: "Смени светла/тъмна тема"
+footer:
+  attribution: "Данни: WA7BNM Contest Calendar"
+  attribution_url: "https://www.contestcalendar.com/"
+legend:
+  title: "Легенда на видовете работа"
+  cw: "CW — телеграфия"
+  ssb: "SSB — телефония"
+  digital: "FT8/FT4/DIGITAL — цифрови видове"
+  rtty: "RTTY — радиотелетайп"
+filters:
+  modes: "Вид работа"
+  bands: "Обхват"
+  search_placeholder: "Търсене по име"
+  search_label: "Търсене по име на състезание"
+  clear: "Изчисти филтрите"
+empty: "Няма състезания, които отговарят на избора."
+js:
+  live_now: "в ход"
+  starts_in: "започва след {n} {unit}"
+  unit_min: "мин"
+  unit_h: "ч"
+  unit_d: "дни"
+  today: "Днес"
+  tomorrow: "Утре"
+  ended: "приключи"
+  no_match: "Няма състезания, които отговарят на избора."
+  day_label: "{weekday}, {day} {month}"
+  weekdays: ["понеделник", "вторник", "сряда", "четвъртък", "петък", "събота", "неделя"]
+  months: ["яну", "фев", "мар", "апр", "май", "юни", "юли", "авг", "сеп", "окт", "ное", "дек"]

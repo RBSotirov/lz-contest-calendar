@@ -1,0 +1,59 @@
+lang_name: "English"
+lang_code: "en"
+weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+today: "Today"
+tomorrow: "Tomorrow"
+badge:
+  live_now: "live now"
+  starts_in: "starts in {n} {unit}"
+  min: "min"
+  h: "h"
+  d: "d"
+duration: "Duration"
+utc: "UTC"
+local: "Local time (Sofia)"
+needs_review: "Incomplete data — please check"
+tags_label: "Tags"
+modes_label: "Modes"
+bands_label: "Bands"
+exchange_label: "Exchange"
+sponsor_label: "Sponsor"
+links:
+  rules: "Rules / website"
+  wa7bnm_details: "Details on WA7BNM"
+  gcal: "Add to Google Calendar"
+header:
+  title_default: "Amateur radio contest calendar"
+  last_refresh: "Last refresh"
+  lang_switch_label: "Language"
+  theme_toggle: "Switch light/dark theme"
+footer:
+  attribution: "Data: WA7BNM Contest Calendar"
+  attribution_url: "https://www.contestcalendar.com/"
+legend:
+  title: "Mode legend"
+  cw: "CW — telegraphy"
+  ssb: "SSB — voice"
+  digital: "FT8/FT4/DIGITAL — digital modes"
+  rtty: "RTTY — radioteletype"
+filters:
+  modes: "Mode"
+  bands: "Band"
+  search_placeholder: "Search by name"
+  search_label: "Search contests by name"
+  clear: "Clear filters"
+empty: "No contests match your selection."
+js:
+  live_now: "live now"
+  starts_in: "starts in {n} {unit}"
+  unit_min: "min"
+  unit_h: "h"
+  unit_d: "d"
+  today: "Today"
+  tomorrow: "Tomorrow"
+  ended: "ended"
+  no_match: "No contests match your selection."
+  day_label: "{weekday}, {month} {day}"
+  weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+  months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
