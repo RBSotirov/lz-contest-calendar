@@ -1,0 +1,36 @@
+# Copy to config.yaml on the deploy host. Not committed.
+
+refresh_hours: 6          # minimum 3 (be polite to WA7BNM)
+
+window:
+  days_ahead: 35
+
+modes:
+  include: [CW, FT8, FT4, DIGITAL, RTTY]   # add SSB if you want phone contests
+
+bands:
+  include: [160m, 80m, 40m, 20m, 15m, 10m, 6m, 2m]
+
+exclude:
+  name_patterns:
+    - "QSO Party"          # US state parties
+    - "^NCCC "
+    - "Sprint$"
+
+include:
+  always:
+    - "^LZ "               # LZ DX, LZ Open etc.
+    - "Balkan"
+    - "CQ World Wide"
+    - "IARU"
+
+tags:
+  manual:
+    - match: "^LZ "
+      label: "LZ"
+    - match: "SST|Slow Speed"
+      label: "qrp-friendly"
+
+display:
+  timezone: Europe/Sofia
+  title: "Контести — LZ3RBS (KN12)"
