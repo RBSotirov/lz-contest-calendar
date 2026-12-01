@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from icalendar import Calendar
 
 from lzcc.ics import build_ics
 from lzcc.parse import Contest, Details, Occurrence, Window
 
-NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 
 
 def _window(day: int, hour: int = 0) -> Window:
-    start = datetime(2026, 12, day, hour, tzinfo=timezone.utc)
+    start = datetime(2026, 12, day, hour, tzinfo=UTC)
     return Window(start, start + timedelta(hours=2))
 
 
@@ -53,8 +53,8 @@ def test_times_are_utc() -> None:
     (ev,) = _events(build_ics([_occ()], NOW))
     for key in ("DTSTART", "DTEND", "DTSTAMP"):
         assert ev[key].dt.utcoffset() == timedelta(0)
-    assert ev["DTSTART"].dt == datetime(2026, 12, 5, tzinfo=timezone.utc)
-    assert ev["DTEND"].dt == datetime(2026, 12, 5, 2, tzinfo=timezone.utc)
+    assert ev["DTSTART"].dt == datetime(2026, 12, 5, tzinfo=UTC)
+    assert ev["DTEND"].dt == datetime(2026, 12, 5, 2, tzinfo=UTC)
     assert ev["DTSTAMP"].dt == NOW
 
 

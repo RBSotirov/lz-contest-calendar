@@ -6,10 +6,12 @@ from pathlib import Path
 import httpx
 import pytest
 
-from lzcc.fetch import FetchError, Fetcher, FetchResult, atomic_write
+from lzcc import __version__
+from lzcc.fetch import Fetcher, FetchError, FetchResult, atomic_write, build_user_agent
 
 URL = "https://www.contestcalendar.com/fivewkcal.php"
-UA = "lz-contest-calendar/1.0.0 (LZ3RBS; +https://lz3rbs.com)"
+UA = "lz-contest-calendar/x (N0CALL; +https://example.org)"
+ROOT = Path(__file__).parents[1]
 
 
 def make_fetcher(tmp_path: Path, handler) -> tuple[Fetcher, list[httpx.Request]]:
@@ -20,13 +22,13 @@ def make_fetcher(tmp_path: Path, handler) -> tuple[Fetcher, list[httpx.Request]]
         return handler(request)
 
     client = httpx.Client(transport=httpx.MockTransport(recording))
-    return Fetcher(client, tmp_path), seen
+    return Fetcher(client, tmp_path, user_agent=UA), seen
 
 
 def ok(request: httpx.Request) -> httpx.Response:
     return httpx.Response(
         200,
-        content="<p>Контест</p>".encode("utf-8"),
+        content="<p>Контест</p>".encode(),
         headers={
             "ETag": '"abc"',
             "Last-Modified": "Mon, 30 Nov 2026 12:00:00 GMT",
@@ -35,10 +37,25 @@ def ok(request: httpx.Request) -> httpx.Response:
     )
 
 
-def test_sends_exact_user_agent(tmp_path: Path) -> None:
+def test_user_agent_header_is_the_configured_one(tmp_path: Path) -> None:
     fetcher, seen = make_fetcher(tmp_path, ok)
     fetcher.get(URL)
     assert seen[0].headers["User-Agent"] == UA
+
+
+def test_build_user_agent_format() -> None:
+    assert (
+        build_user_agent("LZ3RBS", "https://lz3rbs.com")
+        == f"lz-contest-calendar/{__version__} (LZ3RBS; +https://lz3rbs.com)"
+    )
+
+
+def test_source_has_no_hardcoded_operator() -> None:
+    files = [p for d in ("src/lzcc", "templates") for p in (ROOT / d).rglob("*") if p.is_file()]
+    assert files
+    for path in files:
+        text = path.read_text(encoding="utf-8", errors="ignore").lower()
+        assert "lz3rbs" not in text, path
 
 
 def test_200_returns_text_and_stores_body_and_meta(tmp_path: Path) -> None:
@@ -143,9 +160,7 @@ def test_atomic_write_writes_content_and_leaves_no_temp(tmp_path: Path) -> None:
     assert [p.name for p in tmp_path.iterdir()] == ["out.bin"]
 
 
-def test_atomic_write_cleans_temp_when_replace_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_atomic_write_cleans_temp_when_replace_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = tmp_path / "out.bin"
     target.write_bytes(b"old")
 

@@ -7,7 +7,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +15,12 @@ import httpx
 
 from lzcc import __version__
 
-USER_AGENT = f"lz-contest-calendar/{__version__} (LZ3RBS; +https://lz3rbs.com)"
 TIMEOUT_SECONDS = 30.0
+
+
+def build_user_agent(callsign: str, contact_url: str) -> str:
+    """The User-Agent that identifies the operator to contestcalendar.com."""
+    return f"lz-contest-calendar/{__version__} ({callsign}; +{contact_url})"
 
 
 class FetchError(Exception):
@@ -43,15 +47,16 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 
 class Fetcher:
-    def __init__(self, client: httpx.Client, cache_dir: Path) -> None:
+    def __init__(self, client: httpx.Client, cache_dir: Path, *, user_agent: str) -> None:
         self._client = client
+        self._user_agent = user_agent
         self._raw_dir = cache_dir / "raw"
 
     def get(self, url: str) -> FetchResult:
         body_path, meta_path = self._cache_paths(url)
         cached = self._read_cache(body_path, meta_path)
 
-        headers = {"User-Agent": USER_AGENT}
+        headers = {"User-Agent": self._user_agent}
         if cached is not None:
             _, meta = cached
             if meta.get("etag"):
@@ -60,9 +65,7 @@ class Fetcher:
                 headers["If-Modified-Since"] = meta["last_modified"]
 
         try:
-            response = self._client.get(
-                url, headers=headers, timeout=TIMEOUT_SECONDS, follow_redirects=True
-            )
+            response = self._client.get(url, headers=headers, timeout=TIMEOUT_SECONDS, follow_redirects=True)
         except httpx.HTTPError as exc:
             return self._fallback(url, cached, f"{type(exc).__name__}: {exc}")
 
@@ -95,16 +98,14 @@ class Fetcher:
         meta = {
             "etag": response.headers.get("ETag"),
             "last_modified": response.headers.get("Last-Modified"),
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "fetched_at": datetime.now(UTC).isoformat(),
             "status": response.status_code,
         }
         atomic_write(body_path, text.encode("utf-8"))
         atomic_write(meta_path, json.dumps(meta).encode("utf-8"))
 
     @staticmethod
-    def _fallback(
-        url: str, cached: tuple[str, dict[str, Any]] | None, error: str
-    ) -> FetchResult:
+    def _fallback(url: str, cached: tuple[str, dict[str, Any]] | None, error: str) -> FetchResult:
         if cached is None:
             raise FetchError(f"{url}: {error}")
         return FetchResult(text=cached[0], from_cache=True, error=error)

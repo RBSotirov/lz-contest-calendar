@@ -1,6 +1,8 @@
 services:
   lzcc:
-    build: .
+    build:
+      context: .
+      target: runtime
     restart: unless-stopped
     env_file: .env
     environment:
@@ -11,6 +13,14 @@ services:
       - lzcc-cache:/data/cache
       - lzcc-public:/data/public
       - ./config.yaml:/config/config.yaml:ro
+
+  # Offline test run: `docker compose --profile test run --rm lzcc-test`
+  lzcc-test:
+    build:
+      context: .
+      target: test
+    profiles: ["test"]
+    network_mode: none
 
 volumes:
   lzcc-cache:

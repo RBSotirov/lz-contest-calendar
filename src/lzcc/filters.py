@@ -39,9 +39,7 @@ _FT8_SHORT_RE = re.compile(r"\bFT8\s*/\s*4\b", re.IGNORECASE)
 _MODE_SPLIT_RE = re.compile(r"[/,;+\s]+")
 
 _BAND_SPLIT_RE = re.compile(r"[,;/+]|\band\b", re.IGNORECASE)
-_BAND_METRES_RE = re.compile(
-    r"(\d{1,4})\s*-?\s*(?:m|meters?|metres?)?(?:\s+only)?", re.IGNORECASE
-)
+_BAND_METRES_RE = re.compile(r"(\d{1,4})\s*-?\s*(?:m|meters?|metres?)?(?:\s+only)?", re.IGNORECASE)
 _BAND_CM_RE = re.compile(r"(\d{1,4})\s*-?\s*cm(?:\s+only)?", re.IGNORECASE)
 _BAND_GROUP_RE = re.compile(r"(hf|low\s*band|vhf|uhf)(?:\s+only)?", re.IGNORECASE)
 _BAND_GROUPS = {
@@ -180,9 +178,7 @@ def detail_filter(listed: Listed, details: Details | None, cfg: FilterConfig) ->
     mode_tokens = _mode_tokens(details.modes_raw if details else None)
     modes = mode_tokens & KNOWN_MODES
     bands, bands_partial = _parse_bands(details.bands_raw if details else None)
-    needs_review = (
-        not modes or not bands or len(modes) != len(mode_tokens) or bands_partial
-    )
+    needs_review = not modes or not bands or len(modes) != len(mode_tokens) or bands_partial
     # Missing, unparseable or partly unknown details are never grounds for dropping a contest.
     if not needs_review and not _always(listed.name, cfg):
         if not modes & cfg.modes_include or not bands & cfg.bands_include:

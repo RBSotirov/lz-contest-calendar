@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="refresh" content="60">
+<title>{{ t('starting.title') }}</title>
+<style>{{ style }}</style>
+</head>
+<body>
+<main>
+  {% for s in sections %}
+  <section lang="{{ s.code }}">
+    <h1>{{ s.title }}</h1>
+    <p>{{ s.message }}</p>
+  </section>
+  {% endfor %}
+</main>
+<footer>
+  <a href="{{ t('footer.attribution_url') }}" rel="noopener noreferrer">{{ t('footer.attribution') }}</a>
+</footer>
+</body>
+</html>

@@ -23,11 +23,12 @@ import base64
 import hashlib
 import json
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from functools import lru_cache
+from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
@@ -73,7 +74,7 @@ def inline_hashes() -> tuple[str, str]:
 # --- i18n -----------------------------------------------------------------------------------
 
 
-@lru_cache(maxsize=None)
+@cache
 def _load_i18n(lang: str) -> dict[str, Any]:
     return yaml.safe_load((I18N_DIR / f"{lang}.yaml").read_text(encoding="utf-8"))
 
@@ -92,19 +93,14 @@ def _translator(strings: Mapping[str, Any]) -> Any:
 
 def _json_for_script(data: Any) -> str:
     """JSON safe inside a ``<script>`` element: no ``<``, ``>`` or ``&`` survives unescaped."""
-    return (
-        json.dumps(data, ensure_ascii=False)
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("&", "\\u0026")
-    )
+    return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
 # --- links ----------------------------------------------------------------------------------
 
 
 def _utc_stamp(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return dt.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 def details_url(contest_id: str) -> str:
@@ -183,8 +179,8 @@ def _badge(start: datetime, end: datetime, now: datetime, t: Any) -> tuple[str, 
 def _card(occ: Occurrence, tz: ZoneInfo, now: datetime, t: Any) -> dict[str, Any]:
     contest, window = occ.contest, occ.window
     months = t("months")
-    start = window.start.astimezone(timezone.utc)
-    end = window.end.astimezone(timezone.utc)
+    start = window.start.astimezone(UTC)
+    end = window.end.astimezone(UTC)
     local_start, local_end = start.astimezone(tz), end.astimezone(tz)
     state, badge_text = _badge(start, end, now, t)
     details = contest.details
@@ -216,9 +212,7 @@ def _day_title(day: Any, today: Any, t: Any) -> str:
         return t("today")
     if day == today + timedelta(days=1):
         return t("tomorrow")
-    return t("js.day_label").format(
-        weekday=t("weekdays")[day.weekday()], day=day.day, month=t("months")[day.month - 1]
-    )
+    return t("js.day_label").format(weekday=t("weekdays")[day.weekday()], day=day.day, month=t("months")[day.month - 1])
 
 
 def _last_refresh(status: Any, tz: ZoneInfo, t: Any) -> dict[str, str] | None:
@@ -228,10 +222,10 @@ def _last_refresh(status: Any, tz: ZoneInfo, t: Any) -> dict[str, str] | None:
     if value is None:
         return None
     if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
+        value = value.replace(tzinfo=UTC)
     local = value.astimezone(tz)
     return {
-        "iso": value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "iso": value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "text": f"{_fmt_date(local, t('months'))} {_fmt_clock(local)}",
     }
 
@@ -279,18 +273,22 @@ def _render_one(
         }
         for code in LANGS
     ]
-    html = _environment().get_template("page.html.j2").render(
-        t=t,
-        lang=lang,
-        langs=langs,
-        title=title or t("header.title_default"),
-        refresh=_last_refresh(status, tz, t),
-        days=days,
-        modes=modes,
-        bands=bands,
-        i18n_json=Markup(_json_for_script(strings["js"])),
-        script=Markup(_asset_bytes("app.js").decode("utf-8")),
-        style=Markup(_asset_bytes("app.css").decode("utf-8")),
+    html = (
+        _environment()
+        .get_template("page.html.j2")
+        .render(
+            t=t,
+            lang=lang,
+            langs=langs,
+            title=title or t("header.title_default"),
+            refresh=_last_refresh(status, tz, t),
+            days=days,
+            modes=modes,
+            bands=bands,
+            i18n_json=Markup(_json_for_script(strings["js"])),
+            script=Markup(_asset_bytes("app.js").decode("utf-8")),
+            style=Markup(_asset_bytes("app.css").decode("utf-8")),
+        )
     )
     return html.encode("utf-8")
 
@@ -304,6 +302,17 @@ def render_pages(
     """Render ``index.html`` (bg) and ``en/index.html`` (en); ended occurrences are dropped."""
     tz = ZoneInfo(cfg_display["timezone"])
     title = cfg_display.get("title")
-    return {
-        _PAGE_PATHS[lang]: _render_one(lang, occurrences, title, tz, now, status) for lang in LANGS
-    }
+    return {_PAGE_PATHS[lang]: _render_one(lang, occurrences, title, tz, now, status) for lang in LANGS}
+
+
+def render_starting_pages() -> dict[str, bytes]:
+    """The first-start pages, keyed like ``render_pages``: both languages on each, the path's language first."""
+    template = _environment().get_template("starting.html.j2")
+    style = Markup(_asset_bytes("app.css").decode("utf-8"))
+    pages: dict[str, bytes] = {}
+    for primary in LANGS:
+        order = (primary, *(c for c in LANGS if c != primary))
+        sections = [{"code": code, **_load_i18n(code)["starting"]} for code in order]
+        html = template.render(t=_translator(_load_i18n(primary)), lang=primary, sections=sections, style=style)
+        pages[_PAGE_PATHS[primary]] = html.encode("utf-8")
+    return pages

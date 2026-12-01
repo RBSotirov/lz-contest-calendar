@@ -10,20 +10,21 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Optional
 from urllib.parse import quote, unquote, urlsplit
 
-from lzcc.render import inline_hashes
+from lzcc.render import inline_hashes, render_starting_pages
 
 log = logging.getLogger(__name__)
 
 ALLOWED_METHODS = "GET, HEAD"
 
 # extension -> (Content-Type, Cache-Control or None)
-_TYPES: dict[str, tuple[str, Optional[str]]] = {
+_TYPES: dict[str, tuple[str, str | None]] = {
     ".html": ("text/html; charset=utf-8", "max-age=300"),
     ".ics": ("text/calendar; charset=utf-8", "no-cache"),
     ".json": ("application/json", None),
@@ -38,7 +39,7 @@ def _build_csp() -> str:
     )
 
 
-def _split_path(raw_path: str) -> Optional[tuple[list[str], bool]]:
+def _split_path(raw_path: str) -> tuple[list[str], bool] | None:
     """``(segments, trailing_slash)`` for a safe request path, ``None`` when it must be refused."""
     path = unquote(urlsplit(raw_path).path)
     if "\x00" in path or "\\" in path:
@@ -55,6 +56,10 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     output_dir: Path
     csp: str
+    starting_pages: dict[tuple[str, ...], bytes]
+    stale_after: timedelta | None
+    started_at: datetime
+    clock: Callable[[], datetime]
     timeout = 30  # idle and slow connections must not hold a thread forever
 
     # -- plumbing -------------------------------------------------------------------------
@@ -73,7 +78,7 @@ class _Handler(BaseHTTPRequestHandler):
         status: int,
         body: bytes = b"",
         content_type: str = "text/plain; charset=utf-8",
-        extra: Optional[dict[str, str]] = None,
+        extra: dict[str, str] | None = None,
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -119,6 +124,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         segments, trailing_slash = parsed
         root = self.output_dir.resolve()
+        if self._first_start(root, segments, trailing_slash):
+            return
         candidate = (root.joinpath(*segments)).resolve()
         if not candidate.is_relative_to(root):
             self._error(HTTPStatus.NOT_FOUND)
@@ -137,6 +144,25 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_file(candidate)
 
+    def _first_start(self, root: Path, segments: list[str], trailing_slash: bool) -> bool:
+        """Answer for a language landing page that has not been generated yet; False when not applicable."""
+        key = tuple(segments)
+        page = self.starting_pages.get(key)
+        if page is not None and trailing_slash and not root.joinpath(*segments, "index.html").is_file():
+            self._respond(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                page,
+                "text/html; charset=utf-8",
+                {"Retry-After": "60", "Cache-Control": "no-store"},
+            )
+            return True
+        if page is not None and not trailing_slash and segments and not root.joinpath(*segments).is_dir():
+            self._respond(
+                HTTPStatus.MOVED_PERMANENTLY, extra={"Location": "/" + "/".join(quote(s) for s in segments) + "/"}
+            )
+            return True
+        return False
+
     def _send_file(self, path: Path) -> None:
         kind = _TYPES.get(path.suffix.lower())
         if kind is None or not path.is_file():
@@ -151,19 +177,68 @@ class _Handler(BaseHTTPRequestHandler):
         self._respond(HTTPStatus.OK, body, content_type, {"Cache-Control": cache} if cache else None)
 
     def _healthz(self) -> None:
-        status_file = self.output_dir / "status.json"
+        """The status file with a live `stale` value: 200 when fresh, 503 when stale or unreadable."""
+        headers = {"Cache-Control": "no-store"}
         try:
-            body = status_file.read_bytes()
-        except OSError:
-            body = b""
-        if not body:
+            data = json.loads((self.output_dir / "status.json").read_bytes())
+        except (OSError, ValueError):  # unreadable, empty or invalid JSON (UnicodeDecodeError is a ValueError)
+            data = None
+        if not isinstance(data, dict):
             payload = json.dumps({"status": "unavailable"}).encode("ascii")
-            self._respond(HTTPStatus.SERVICE_UNAVAILABLE, payload, "application/json", {"Cache-Control": "no-store"})
+            self._respond(HTTPStatus.SERVICE_UNAVAILABLE, payload, "application/json", headers)
             return
-        self._respond(HTTPStatus.OK, body, "application/json", {"Cache-Control": "no-store"})
+        stale = self.stale_after is not None and is_stale(
+            data.get("last_success"), now=self.clock(), started_at=self.started_at, max_age=self.stale_after
+        )
+        data["stale"] = stale
+        payload = json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8")
+        self._respond(HTTPStatus.SERVICE_UNAVAILABLE if stale else HTTPStatus.OK, payload, "application/json", headers)
 
 
-def make_server(output_dir: Path, port: int) -> ThreadingHTTPServer:
-    """A read-only server for ``output_dir`` on ``port`` (``0`` picks a free port); not yet serving."""
-    handler = type("Handler", (_Handler,), {"output_dir": Path(output_dir), "csp": _build_csp()})
+def is_stale(last_success: object, *, now: datetime, started_at: datetime, max_age: timedelta) -> bool:
+    """True when the last successful refresh (or, lacking a usable one, the process start) is too old.
+
+    A `last_success` that is not an ISO-8601 string counts as absent; a naive one is taken as UTC.
+    Exactly `max_age` old is still fresh.
+    """
+    reference = started_at
+    if isinstance(last_success, str):
+        try:
+            parsed = datetime.fromisoformat(last_success)
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            reference = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    return now - reference > max_age
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def make_server(
+    output_dir: Path,
+    port: int,
+    *,
+    stale_after: timedelta | None = None,
+    started_at: datetime | None = None,
+    clock: Callable[[], datetime] = _utcnow,
+) -> ThreadingHTTPServer:
+    """A read-only server for ``output_dir`` on ``port`` (``0`` picks a free port); not yet serving.
+
+    ``/healthz`` answers 503 once the calendar is older than ``stale_after`` (see `is_stale`); ``None``
+    never reports stale. ``started_at`` defaults to the construction time.
+    """
+    attrs = {
+        "output_dir": Path(output_dir),
+        "csp": _build_csp(),
+        "starting_pages": {
+            tuple(s for s in path.removesuffix("index.html").split("/") if s): page
+            for path, page in render_starting_pages().items()
+        },
+        "stale_after": stale_after,
+        "started_at": clock() if started_at is None else started_at,
+        "clock": staticmethod(clock),
+    }
+    handler = type("Handler", (_Handler,), attrs)
     return ThreadingHTTPServer(("0.0.0.0", port), handler)

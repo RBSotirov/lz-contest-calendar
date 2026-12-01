@@ -2,6 +2,7 @@ from datetime import timedelta
 
 import pytest
 
+from conftest import FIXTURE_NOW as NOW
 from lzcc.filters import (
     build_filter_config,
     cheap_filter,
@@ -10,8 +11,6 @@ from lzcc.filters import (
     normalise_modes,
 )
 from lzcc.parse import Details, Listed, Window
-
-from conftest import FIXTURE_NOW as NOW
 
 
 def cfg(**over):

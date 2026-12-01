@@ -31,6 +31,9 @@ header:
 footer:
   attribution: "Данни: WA7BNM Contest Calendar"
   attribution_url: "https://www.contestcalendar.com/"
+starting:
+  title: "Първото обновяване е в ход"
+  message: "Календарът се подготвя. Опитайте отново след минута."
 legend:
   title: "Легенда на видовете работа"
   cw: "CW — телеграфия"
