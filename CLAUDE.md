@@ -31,6 +31,8 @@
 
 - UI text: every string the visitor sees comes from `i18n/*.yaml`; both files must have the same
   keys (a test checks it).
+- `README.md` and `README.bg.md` are kept in sync: same sections, commands, config keys and code
+  blocks. Any change to one updates the other in the same run.
 - Every change: `pytest`, `ruff check .` and `ruff format --check .` all pass before you finish.
   Mention in the PR what you could not test.
 - Do not touch anything outside this repository.

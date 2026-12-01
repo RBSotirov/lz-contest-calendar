@@ -1,3 +1,5 @@
+**English** | [Български](README.bg.md)
+
 # lz-contest-calendar
 
 ## 1. What it is and who it is for
