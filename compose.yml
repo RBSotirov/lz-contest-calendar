@@ -1,0 +1,17 @@
+services:
+  lzcc:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Europe/Sofia
+    ports:
+      - "8090:8090"
+    volumes:
+      - lzcc-cache:/data/cache
+      - lzcc-public:/data/public
+      - ./config.yaml:/config/config.yaml:ro
+
+volumes:
+  lzcc-cache:
+  lzcc-public:

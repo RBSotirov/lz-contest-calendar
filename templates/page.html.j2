@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ title }}</title>
+<style>{{ style }}</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>{{ title }}</h1>
+    {% if refresh %}<div class="muted">{{ t('header.last_refresh') }}: <time datetime="{{ refresh.iso }}">{{ refresh.text }}</time></div>{% endif %}
+  </div>
+  <div>
+    <nav id="lang-switch" aria-label="{{ t('header.lang_switch_label') }}">{% for l in langs %}<a data-lang="{{ l.code }}" lang="{{ l.code }}" href="{{ l.href }}" title="{{ l.name }}"{% if l.current %} aria-current="true"{% endif %}>{{ l.label }}</a>{% endfor %}</nav>
+    <button type="button" id="theme-toggle" aria-label="{{ t('header.theme_toggle') }}" title="{{ t('header.theme_toggle') }}">&#9680;</button>
+  </div>
+</header>
+<main>
+  <div id="filters" hidden>
+    {% if modes %}<span class="muted">{{ t('filters.modes') }}</span>{% for m in modes %}<button type="button" class="chip" data-filter="mode" data-value="{{ m }}" aria-pressed="false">{{ m }}</button>{% endfor %}{% endif %}
+    {% if bands %}<span class="muted">{{ t('filters.bands') }}</span>{% for b in bands %}<button type="button" class="chip" data-filter="band" data-value="{{ b }}" aria-pressed="false">{{ b }}</button>{% endfor %}{% endif %}
+    <input type="search" id="q" placeholder="{{ t('filters.search_placeholder') }}" aria-label="{{ t('filters.search_label') }}">
+    <button type="button" id="clear">{{ t('filters.clear') }}</button>
+  </div>
+  <ul class="legend" aria-label="{{ t('legend.title') }}">
+    <li><span class="mode" data-mode="CW">{{ t('legend.cw') }}</span></li>
+    <li><span class="mode" data-mode="SSB">{{ t('legend.ssb') }}</span></li>
+    <li><span class="mode" data-mode="DIGITAL">{{ t('legend.digital') }}</span></li>
+    <li><span class="mode" data-mode="RTTY">{{ t('legend.rtty') }}</span></li>
+  </ul>
+  {% for day in days %}
+  <section class="day" data-date="{{ day.date }}">
+    <h2 class="day-title">{{ day.title }}</h2>
+    <div class="cards">
+      {% for c in day.cards %}
+      <details class="card" data-start="{{ c.start }}" data-end="{{ c.end }}" data-mode="{{ c.modes|join(' ') }}" data-band="{{ c.bands|join(' ') }}">
+        <summary>
+          <span class="name">{{ c.name }}</span>
+          <span class="badge" data-state="{{ c.badge_state }}">{{ c.badge_text }}</span><br>
+          <span class="times">{{ c.local_short }} · {{ t('utc') }} {{ c.utc_short }}</span><br>
+          {% for m in c.modes %}<span class="mode" data-mode="{{ m }}">{{ m }}</span>{% endfor %}
+          {% for b in c.bands %}<span class="band">{{ b }}</span>{% endfor %}
+          {% for tag in c.tags %}<span class="tag">{{ tag }}</span>{% endfor %}
+          {% if c.needs_review %}<span class="review">{{ t('needs_review') }}</span>{% endif %}
+        </summary>
+        <dl>
+          <dt>{{ t('local') }}</dt><dd>{{ c.local_full }}</dd>
+          <dt>{{ t('utc') }}</dt><dd>{{ c.utc_full }}</dd>
+          <dt>{{ t('duration') }}</dt><dd>{{ c.duration }}</dd>
+          {% if c.exchange %}<dt>{{ t('exchange_label') }}</dt><dd>{{ c.exchange }}</dd>{% endif %}
+          {% if c.sponsor %}<dt>{{ t('sponsor_label') }}</dt><dd>{{ c.sponsor }}</dd>{% endif %}
+        </dl>
+        <div class="links">
+          {% if c.rules_url %}<a href="{{ c.rules_url }}" target="_blank" rel="noopener noreferrer">{{ t('links.rules') }}</a>{% endif %}
+          <a href="{{ c.details_url }}" target="_blank" rel="noopener noreferrer">{{ t('links.wa7bnm_details') }}</a>
+          <a href="{{ c.gcal_url }}" target="_blank" rel="noopener noreferrer">{{ t('links.gcal') }}</a>
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  <div id="empty"{% if days %} hidden{% endif %}>{{ t('empty') }}</div>
+</main>
+<footer>
+  <a href="{{ t('footer.attribution_url') }}" rel="noopener noreferrer">{{ t('footer.attribution') }}</a>
+</footer>
+<script type="application/json" id="i18n">{{ i18n_json }}</script>
+<script>{{ script }}</script>
+</body>
+</html>

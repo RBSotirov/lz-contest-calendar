@@ -1,0 +1,484 @@
+"""Configuration, wiring and the refresh loop; the only module that imports all the others.
+
+Decisions documented here (the SPEC leaves them open):
+
+* ``CONFIG_FILE`` (default ``/config/config.yaml``) is an added environment variable so the program
+  can be run locally without the container's mount path.
+* The 8-day page carries no contest ID, so it is joined to the 5-week list with ``join_weekly``. A
+  joined entry that has both a mode and a band is used without a request and without consulting
+  the detail cache (it is at least as fresh); every other contest goes through ``DetailStore``.
+* ``last_success`` advances only when both source pages were fetched or revalidated; a refresh that
+  fell back to the raw cache still rebuilds the outputs but records the source errors in
+  ``last_error`` and leaves ``last_success`` alone.
+* An offline rebuild at startup (fresh 5-week cache) leaves ``last_success`` as it was.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import signal
+import sys
+import threading
+import time
+import traceback
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
+import yaml
+
+from lzcc.details import DetailStore, RateLimiter, Source
+from lzcc.fetch import FetchError, Fetcher, atomic_write
+from lzcc.filters import FilterConfig, build_filter_config, cheap_filter, detail_filter
+from lzcc.ics import build_ics
+from lzcc.parse import (
+    Contest,
+    Details,
+    Listed,
+    Occurrence,
+    ParseStats,
+    join_weekly,
+    parse_fivewk,
+    parse_weekly_entries,
+)
+from lzcc.render import RenderStatus, render_pages
+from lzcc.server import make_server
+
+log = logging.getLogger("lzcc")
+
+FIVEWK_URL = "https://www.contestcalendar.com/fivewkcal.php"
+WEEKLY_URL = "https://www.contestcalendar.com/weeklycont.php"
+
+TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,}")
+TOKEN_RULE = "ICS_TOKEN must be at least 32 characters from A-Z, a-z, 0-9, '_' and '-'"
+MIN_REFRESH_HOURS = 3.0
+STATUS_FILE = "status.json"
+ICS_FILE = "contests.ics"
+
+DEFAULT_MODES = ("CW", "FT8", "FT4", "DIGITAL", "RTTY")
+DEFAULT_BANDS = ("160m", "80m", "40m", "20m", "15m", "10m", "6m", "2m")
+DEFAULT_TIMEZONE = "Europe/Sofia"
+
+
+class ConfigError(Exception):
+    """The environment or the config file is unusable; the message never contains the token."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    ics_token: str = field(repr=False)
+    output_dir: Path
+    cache_dir: Path
+    port: int
+    refresh_hours: float
+    filters: FilterConfig
+    display: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class Status:
+    last_refresh: str | None = None
+    last_success: str | None = None
+    counts: Mapping[str, int] = field(default_factory=dict)
+    sources: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    last_error: str | None = None
+
+    def to_json(self) -> bytes:
+        payload = {
+            "last_refresh": self.last_refresh,
+            "last_success": self.last_success,
+            "counts": dict(self.counts),
+            "sources": {url: dict(info) for url, info in self.sources.items()},
+            "last_error": self.last_error,
+        }
+        return json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+class RefreshInterrupted(Exception):
+    """The stop event was set while a refresh was running."""
+
+
+# --- settings ---------------------------------------------------------------------------------
+
+
+def _section(config: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    value = config.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"config: {key!r} must be a mapping")
+    return value
+
+
+def _string_list(value: Any, where: str, default: tuple[str, ...] = ()) -> list[str]:
+    if value is None:
+        return list(default)
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"config: {where} must be a list of strings")
+    return value
+
+
+def _number(value: Any, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"config: {where} must be a number")
+    return float(value)
+
+
+def load_settings(env: Mapping[str, str], config_path: Path) -> Settings:
+    """Build `Settings` from the environment and the YAML file at `config_path`."""
+    token = env.get("ICS_TOKEN", "")
+    if not token:
+        raise ConfigError(f"ICS_TOKEN is required. {TOKEN_RULE}")
+    if not TOKEN_RE.fullmatch(token):
+        raise ConfigError(f"ICS_TOKEN is invalid (length {len(token)}). {TOKEN_RULE}")
+
+    try:
+        port = int(env.get("PORT", "8090"))
+    except ValueError:
+        raise ConfigError("PORT must be an integer") from None
+
+    try:
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ConfigError(f"cannot read config file {config_path}: {exc.strerror}") from None
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"invalid YAML in {config_path}: {exc}") from None
+    if config is None:
+        config = {}
+    if not isinstance(config, Mapping):
+        raise ConfigError(f"config file {config_path} must contain a mapping")
+
+    refresh_hours = _number(config.get("refresh_hours", 6), "refresh_hours")
+    if refresh_hours < MIN_REFRESH_HOURS:
+        log.warning("refresh_hours %s is below the minimum; using %s", refresh_hours, MIN_REFRESH_HOURS)
+        refresh_hours = MIN_REFRESH_HOURS
+
+    tags = _section(config, "tags").get("manual") or []
+    if not isinstance(tags, list) or not all(isinstance(t, Mapping) for t in tags):
+        raise ConfigError("config: tags.manual must be a list of mappings")
+    try:
+        filters = build_filter_config(
+            int(_number(_section(config, "window").get("days_ahead", 35), "window.days_ahead")),
+            _string_list(_section(config, "modes").get("include"), "modes.include", DEFAULT_MODES),
+            _string_list(_section(config, "bands").get("include"), "bands.include", DEFAULT_BANDS),
+            _string_list(_section(config, "exclude").get("name_patterns"), "exclude.name_patterns"),
+            _string_list(_section(config, "include").get("always"), "include.always"),
+            tags,
+        )
+    except ValueError as exc:
+        raise ConfigError(f"config: {exc}") from None
+
+    display = dict(_section(config, "display"))
+    display.setdefault("timezone", DEFAULT_TIMEZONE)
+    try:
+        ZoneInfo(str(display["timezone"]))
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ConfigError(f"config: unknown display.timezone {display['timezone']!r}") from None
+
+    return Settings(
+        ics_token=token,
+        output_dir=Path(env.get("OUTPUT_DIR", "/data/public")),
+        cache_dir=Path(env.get("CACHE_DIR", "/data/cache")),
+        port=port,
+        refresh_hours=refresh_hours,
+        filters=filters,
+        display=display,
+    )
+
+
+def load_settings_from_env(env: Mapping[str, str] | None = None) -> Settings:
+    env = os.environ if env is None else env
+    return load_settings(env, Path(env.get("CONFIG_FILE", "/config/config.yaml")))
+
+
+# --- status -----------------------------------------------------------------------------------
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def read_status(output_dir: Path) -> Status:
+    """The status written by an earlier run, or an empty one if absent or unreadable."""
+    try:
+        data = json.loads((output_dir / STATUS_FILE).read_text(encoding="utf-8"))
+        return Status(
+            last_refresh=data.get("last_refresh"),
+            last_success=data.get("last_success"),
+            counts=data.get("counts") or {},
+            sources=data.get("sources") or {},
+            last_error=data.get("last_error"),
+        )
+    except (OSError, ValueError, AttributeError):
+        return Status()
+
+
+def write_placeholder_status(output_dir: Path) -> None:
+    """Make `/healthz` answer 200 before the first refresh; an earlier status is kept."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if not (output_dir / STATUS_FILE).exists():
+        atomic_write(output_dir / STATUS_FILE, Status().to_json())
+
+
+# --- refresh ----------------------------------------------------------------------------------
+
+
+def _earliest(item: Listed) -> tuple[datetime, str]:
+    return min(w.start for w in item.windows), item.id
+
+
+def _resolve_details(
+    listed: list[Listed],
+    weekly: Mapping[str, Details],
+    settings: Settings,
+    store: DetailStore,
+    stop: threading.Event | None,
+) -> tuple[list[Contest], dict[str, int]]:
+    counts = {"details_fetched": 0, "details_from_cache": 0}
+    contests: list[Contest] = []
+    # Earliest first, so the request cap leaves the far-future contests without details.
+    for item in sorted(listed, key=_earliest):
+        if stop is not None and stop.is_set():
+            raise RefreshInterrupted
+        details = weekly.get(item.id)
+        if details is None or not (details.modes_raw and details.bands_raw):
+            details, source = store.get(item.id)
+            if source is Source.FETCHED:
+                counts["details_fetched"] += 1
+            elif source is Source.CACHE:
+                counts["details_from_cache"] += 1
+        contest = detail_filter(item, details, settings.filters)
+        if contest is not None:
+            contests.append(contest)
+    return contests, counts
+
+
+def _remove_stale_feeds(output_dir: Path, token: str) -> None:
+    """Delete top-level directories holding only `contests.ics` (feeds of a rotated token).
+
+    Best effort: an unreadable or undeletable directory is logged (type only, the path may hold an
+    old token) and skipped, so it never turns a finished refresh into a failure. Dot-files (leftover
+    atomic-write temporaries) do not keep a feed directory alive.
+    """
+    for child in output_dir.iterdir():
+        try:
+            if child.name == token or child.is_symlink() or not child.is_dir():
+                continue
+            if {p.name for p in child.iterdir() if not p.name.startswith(".")} == {ICS_FILE}:
+                shutil.rmtree(child)
+        except OSError as exc:
+            log.warning("could not clean up a stale directory: %s", type(exc).__name__)
+
+
+def _redact(text: str, token: str) -> str:
+    """Hide the ICS token (and anything shaped like one) in text that is logged or published."""
+    return TOKEN_RE.sub("<ICS_TOKEN>", text.replace(token, "<ICS_TOKEN>"))
+
+
+def _write_outputs(
+    settings: Settings, occurrences: list[Occurrence], now: datetime, status: Status
+) -> None:
+    out = settings.output_dir
+    feed_dir = out / settings.ics_token
+    feed_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write(feed_dir / ICS_FILE, build_ics(occurrences, now))
+    pages = render_pages(occurrences, settings.display, now, RenderStatus(last_refresh=now))
+    for relative, body in pages.items():
+        target = out / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(target, body)
+    atomic_write(out / STATUS_FILE, status.to_json())
+    _remove_stale_feeds(out, settings.ics_token)
+
+
+def refresh_once(
+    settings: Settings,
+    fetcher: Fetcher,
+    store: DetailStore,
+    now: datetime,
+    *,
+    offline: bool = False,
+    stop: threading.Event | None = None,
+) -> Status:
+    """Fetch, filter and write all outputs; on failure keep the old outputs and record the error.
+
+    `offline` marks a rebuild from the raw cache (the fetcher must not reach the network): the
+    resulting cache fallbacks are then not reported as errors.
+    """
+    previous = read_status(settings.output_dir)
+    sources: dict[str, dict[str, Any]] = {}
+    try:
+        store.start_refresh()
+        stats = ParseStats()
+        pages = {}
+        for url in (FIVEWK_URL, WEEKLY_URL):
+            result = fetcher.get(url)
+            pages[url] = result.text
+            sources[url] = {
+                "from_cache": result.from_cache,
+                "error": None if offline else result.error,
+            }
+        listed = parse_fivewk(pages[FIVEWK_URL], now, stats)
+        entries = parse_weekly_entries(pages[WEEKLY_URL], now, stats)
+        weekly = join_weekly(listed, entries)
+        kept = cheap_filter(listed, settings.filters, now)
+        contests, counts = _resolve_details(kept, weekly, settings, store, stop)
+        occurrences = sorted(
+            (Occurrence(c, w) for c in contests for w in c.windows),
+            key=lambda o: (o.window.start, o.contest.id),
+        )
+        errors = [f"{url}: {info['error']}" for url, info in sources.items() if info["error"]]
+        status = Status(
+            last_refresh=_iso(now),
+            last_success=previous.last_success if errors or offline else _iso(now),
+            counts={
+                "listed": len(listed),
+                "after_cheap_filters": len(kept),
+                **counts,
+                "included": len(contests),
+                "needs_review": sum(c.needs_review for c in contests),
+                "parse_warnings": stats.warnings,
+            },
+            sources=sources,
+            last_error="; ".join(errors) or None,
+        )
+        _write_outputs(settings, occurrences, now, status)
+        return status
+    except RefreshInterrupted:
+        return previous
+    except Exception as exc:  # the loop must survive any single failed refresh
+        # The message and traceback can hold paths that contain the private ICS token.
+        trace = "".join(traceback.format_exception(exc))
+        log.error("refresh failed\n%s", _redact(trace, settings.ics_token))
+        message = str(exc) if isinstance(exc, FetchError) else f"{type(exc).__name__}: {exc}"
+        message = _redact(message, settings.ics_token)
+        failed = Status(
+            last_refresh=_iso(now),
+            last_success=previous.last_success,
+            counts=previous.counts,
+            sources=sources or previous.sources,
+            last_error=message,
+        )
+        try:
+            atomic_write(settings.output_dir / STATUS_FILE, failed.to_json())
+        except OSError:
+            log.exception("could not write %s", STATUS_FILE)
+        return failed
+
+
+# --- startup and run --------------------------------------------------------------------------
+
+
+def cache_age(fetcher: Fetcher, now: datetime) -> timedelta | None:
+    """Age of the cached 5-week page, or `None` if there is no usable copy."""
+    body_path, meta_path = fetcher._cache_paths(FIVEWK_URL)
+    try:
+        fetched_at = datetime.fromisoformat(json.loads(meta_path.read_text(encoding="utf-8"))["fetched_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not body_path.exists():
+        return None
+    if fetched_at.tzinfo is None:
+        fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+    return now - fetched_at
+
+
+class _OfflineTransport(httpx.BaseTransport):
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("offline rebuild", request=request)
+
+
+def _rebuild_from_cache(settings: Settings, now_fn: Callable[[], datetime]) -> Status:
+    """Rebuild all outputs from the raw caches without any network access."""
+    client = httpx.Client(transport=_OfflineTransport())
+    try:
+        fetcher = Fetcher(client, settings.cache_dir)
+        limiter = RateLimiter(0.0, clock=time.monotonic, sleep=time.sleep)
+        store = DetailStore(
+            fetcher,
+            settings.cache_dir,
+            lambda: now_fn().timestamp(),
+            limiter,
+            max_requests=0,
+        )
+        return refresh_once(settings, fetcher, store, now_fn(), offline=True)
+    finally:
+        client.close()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def run(
+    settings: Settings,
+    *,
+    client: httpx.Client | None = None,
+    stop: threading.Event | None = None,
+    now_fn: Callable[[], datetime] = _utcnow,
+    install_signal_handlers: bool = True,
+) -> None:
+    """Serve `OUTPUT_DIR` in a daemon thread and refresh in this thread until `stop` is set."""
+    stop = stop if stop is not None else threading.Event()
+    if install_signal_handlers:
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(signum, lambda *_: stop.set())
+
+    write_placeholder_status(settings.output_dir)
+    server = make_server(settings.output_dir, settings.port)
+    server_thread = threading.Thread(target=server.serve_forever, name="http", daemon=True)
+    server_thread.start()
+
+    owns_client = client is None
+    client = client if client is not None else httpx.Client()
+    try:
+        fetcher = Fetcher(client, settings.cache_dir)
+        def interruptible_sleep(seconds: float) -> None:
+            if stop.wait(seconds):
+                raise RefreshInterrupted  # never send the next request before the interval is up
+
+        store = DetailStore(
+            fetcher,
+            settings.cache_dir,
+            lambda: now_fn().timestamp(),
+            RateLimiter(clock=time.monotonic, sleep=interruptible_sleep),
+        )
+        interval = timedelta(hours=settings.refresh_hours)
+        delay = 0.0
+        age = cache_age(fetcher, now_fn())
+        if age is not None and age < interval:
+            log.info("cached 5-week page is %s old; rebuilding without network access", age)
+            _rebuild_from_cache(settings, now_fn)
+            delay = (interval - age).total_seconds()
+        while not stop.wait(delay):
+            refresh_once(settings, fetcher, store, now_fn(), stop=stop)
+            delay = interval.total_seconds()
+    finally:
+        server.shutdown()
+        server.server_close()
+        server_thread.join(timeout=5)
+        if owns_client:
+            client.close()
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        settings = load_settings_from_env()
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    run(settings)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
