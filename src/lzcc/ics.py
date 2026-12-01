@@ -6,7 +6,7 @@ The feed knows nothing about the access token; main serves it from the token pat
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from hashlib import sha256
 
 from icalendar import Calendar, Event
@@ -20,7 +20,7 @@ _UID_DOMAIN = "lz-contest-calendar"
 
 
 def _utc(moment: datetime) -> datetime:
-    return moment.astimezone(timezone.utc)
+    return moment.astimezone(UTC)
 
 
 def _uid(contest_id: str, start: datetime) -> str:

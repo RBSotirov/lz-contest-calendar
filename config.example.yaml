@@ -1,5 +1,10 @@
 # Copy to config.yaml on the deploy host. Not committed.
 
+# LZ example — adapt every section.
+operator:
+  callsign: LZ3RBS        # replace with your own; sent in the User-Agent to contestcalendar.com
+  contact_url: https://lz3rbs.com  # replace with your own; sent in the User-Agent to contestcalendar.com
+
 refresh_hours: 6          # minimum 3 (be polite to WA7BNM)
 
 window:

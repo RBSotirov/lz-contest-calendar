@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -7,7 +7,7 @@ import pytest
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 # Fetch timestamp of the saved fixtures (see tests/fixtures/README.md).
-FIXTURE_NOW = datetime(2026, 11, 30, 12, 1, 52, tzinfo=timezone.utc)
+FIXTURE_NOW = datetime(2026, 11, 30, 12, 1, 52, tzinfo=UTC)
 
 
 def load_fixture(name: str) -> str:

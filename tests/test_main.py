@@ -7,8 +7,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import FIXTURE_NOW, load_fixture
 
+from conftest import FIXTURE_NOW, load_fixture
 from lzcc.details import DetailStore, RateLimiter
 from lzcc.fetch import Fetcher
 from lzcc.main import (
@@ -28,6 +28,7 @@ PAGES = {
     "/weeklycont.php": "weeklycont.html",
 }
 # The fixture set has no weekly entry for contests 699 and 199, so they need a detail page.
+OPERATOR_YAML = "operator:\n  callsign: LZ3RBS\n  contact_url: https://lz3rbs.com\n"
 DETAIL_FIXTURES = {"699": "details_562.html", "199": "details_194.html"}
 
 
@@ -69,7 +70,7 @@ def make_settings(tmp_path: Path, **env: str) -> Settings:
 
 
 def make_parts(settings: Settings, site: Site) -> tuple[Fetcher, DetailStore]:
-    fetcher = Fetcher(site.client(), settings.cache_dir)
+    fetcher = Fetcher(site.client(), settings.cache_dir, user_agent=settings.user_agent)
     store = DetailStore(
         fetcher,
         settings.cache_dir,
@@ -94,6 +95,7 @@ def test_example_config_loads_with_defaults(tmp_path: Path) -> None:
     assert settings.refresh_hours == 6
     assert settings.filters.days_ahead == 35
     assert settings.display["timezone"] == "Europe/Sofia"
+    assert settings.user_agent.endswith("(LZ3RBS; +https://lz3rbs.com)")
     assert TOKEN not in repr(settings)
 
 
@@ -105,7 +107,7 @@ def test_env_overrides(tmp_path: Path) -> None:
 
 def test_refresh_hours_below_minimum_is_clamped(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     config = tmp_path / "config.yaml"
-    config.write_text("refresh_hours: 1\n", encoding="utf-8")
+    config.write_text(OPERATOR_YAML + "refresh_hours: 1\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         settings = load_settings({"ICS_TOKEN": TOKEN}, config)
     assert settings.refresh_hours == 3
@@ -124,9 +126,94 @@ def test_bad_token_is_rejected_without_echoing_it(token: str | None) -> None:
 
 def test_invalid_regex_in_config_is_rejected(tmp_path: Path) -> None:
     config = tmp_path / "config.yaml"
-    config.write_text("exclude:\n  name_patterns: ['(unclosed']\n", encoding="utf-8")
+    config.write_text(OPERATOR_YAML + "exclude:\n  name_patterns: ['(unclosed']\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="invalid regex"):
         load_settings({"ICS_TOKEN": TOKEN}, config)
+
+
+def load_operator(tmp_path: Path, yaml_text: str) -> Settings:
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml_text, encoding="utf-8")
+    return load_settings({"ICS_TOKEN": TOKEN}, config)
+
+
+def operator_yaml(callsign: str | None = "LZ3RBS", contact_url: str | None = "https://lz3rbs.com") -> str:
+    lines = ["operator:"]
+    if callsign is not None:
+        lines.append(f"  callsign: {callsign}")
+    if contact_url is not None:
+        lines.append(f"  contact_url: {contact_url}")
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("yaml_text", "key"),
+    [
+        ("refresh_hours: 6\n", "operator.callsign"),
+        ("operator: {contact_url: 'https://x.org'}\n", "operator.callsign"),
+        ("operator: {callsign: '', contact_url: 'https://x.org'}\n", "operator.callsign"),
+        ("operator: {callsign: 123, contact_url: 'https://x.org'}\n", "operator.callsign"),
+        ("operator: {callsign: LZ3RBS}\n", "operator.contact_url"),
+        ("operator: {callsign: LZ3RBS, contact_url: ''}\n", "operator.contact_url"),
+    ],
+)
+def test_operator_is_required(tmp_path: Path, yaml_text: str, key: str) -> None:
+    with pytest.raises(ConfigError) as info:
+        load_operator(tmp_path, yaml_text)
+    assert key in str(info.value)
+    assert "required" in str(info.value)
+
+
+def test_operator_must_be_a_mapping(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="'operator' must be a mapping"):
+        load_operator(tmp_path, "operator: LZ3RBS\n")
+
+
+@pytest.mark.parametrize(
+    ("callsign", "contact_url", "key"),
+    [
+        ("'LZ 3RBS'", None, "operator.callsign"),
+        ("'LZ3RBS;x'", None, "operator.callsign"),
+        ("L", None, "operator.callsign"),
+        (None, "ftp://x", "operator.contact_url"),
+        (None, "'https://a b'", "operator.contact_url"),
+        (None, "'https://x)(y'", "operator.contact_url"),
+        (None, "'mailto:nobody'", "operator.contact_url"),
+        (None, "'https://'", "operator.contact_url"),
+        (None, "'https://пример.bg'", "operator.contact_url"),
+        (None, "'https://lz3rbs.com/контакт'", "operator.contact_url"),
+        (None, "'mailto:op@пример.bg'", "operator.contact_url"),
+        (None, "'mailto:@'", "operator.contact_url"),
+        (None, "'mailto:x@'", "operator.contact_url"),
+    ],
+)
+def test_operator_values_are_validated(tmp_path: Path, callsign: str | None, contact_url: str | None, key: str) -> None:
+    yaml_text = operator_yaml(callsign or "LZ3RBS", contact_url or "https://lz3rbs.com")
+    with pytest.raises(ConfigError) as info:
+        load_operator(tmp_path, yaml_text)
+    assert key in str(info.value)
+
+
+def test_valid_operator_values_are_normalised(tmp_path: Path) -> None:
+    settings = load_operator(tmp_path, operator_yaml("lz3rbs/p", "mailto:op@example.org"))
+    assert settings.user_agent.endswith("(LZ3RBS/P; +mailto:op@example.org)")
+
+
+def test_main_refuses_to_start_without_operator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import lzcc.main as main_module
+
+    config = tmp_path / "config.yaml"
+    config.write_text("refresh_hours: 6\n", encoding="utf-8")
+    monkeypatch.setattr(os, "environ", {"ICS_TOKEN": TOKEN, "CONFIG_FILE": str(config)})
+
+    def must_not_run(*args: object, **kwargs: object) -> None:
+        raise AssertionError("run() must not be called")
+
+    monkeypatch.setattr(main_module, "run", must_not_run)
+    assert main_module.main() == 2
+    assert "error: config: operator.callsign" in capsys.readouterr().err
 
 
 def test_missing_config_file_is_rejected(tmp_path: Path) -> None:
@@ -225,6 +312,47 @@ def test_failure_without_cache_keeps_previous_outputs(tmp_path: Path) -> None:
     assert written["last_error"] == status.last_error
     assert written["last_success"] == previous["last_success"]
     assert written["counts"] == previous["counts"]
+
+
+def test_status_json_has_stale_false_after_success(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    fetcher, store = make_parts(settings, Site())
+    status = refresh_once(settings, fetcher, store, FIXTURE_NOW)
+
+    assert status.stale is False
+    written = read_json(settings.output_dir / "status.json")
+    assert written["stale"] is False
+    assert list(written).index("stale") == list(written).index("last_success") + 1
+
+
+@pytest.mark.parametrize(("extra", "expected"), [(timedelta(minutes=1), True), (-timedelta(hours=1), False)])
+def test_status_json_stale_true_when_failing_long_enough(tmp_path: Path, extra: timedelta, expected: bool) -> None:
+    settings = make_settings(tmp_path)
+    fetcher, store = make_parts(settings, Site())
+    refresh_once(settings, fetcher, store, FIXTURE_NOW, started_at=FIXTURE_NOW)
+
+    failing_at = FIXTURE_NOW + timedelta(hours=2 * settings.refresh_hours) + extra
+    cold = Settings(**{**settings.__dict__, "cache_dir": tmp_path / "empty-cache"})
+    cold_fetcher, cold_store = make_parts(cold, Site(status=500))
+    status = refresh_once(cold, cold_fetcher, cold_store, failing_at, started_at=FIXTURE_NOW)
+
+    assert status.last_error is not None
+    assert status.stale is expected
+    assert read_json(settings.output_dir / "status.json")["stale"] is expected
+
+
+def test_source_error_fallback_recomputes_stale(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    fetcher, store = make_parts(settings, Site())
+    refresh_once(settings, fetcher, store, FIXTURE_NOW, started_at=FIXTURE_NOW)
+
+    late = FIXTURE_NOW + timedelta(hours=2 * settings.refresh_hours, minutes=1)
+    broken_fetcher, broken_store = make_parts(settings, Site(status=500))
+    status = refresh_once(settings, broken_fetcher, broken_store, late, started_at=FIXTURE_NOW)
+
+    assert status.last_success == "2026-11-30T12:01:52Z"
+    assert status.stale is True
+    assert read_json(settings.output_dir / "status.json")["stale"] is True
 
 
 def test_token_rotation_removes_only_old_ics_directories(tmp_path: Path) -> None:
@@ -342,7 +470,10 @@ def test_startup_without_cache_writes_placeholder_status(tmp_path: Path) -> None
     run(settings, client=site.client(), stop=stop, install_signal_handlers=False)
 
     assert site.requests == []
-    assert read_json(settings.output_dir / "status.json")["last_refresh"] is None
+    placeholder = read_json(settings.output_dir / "status.json")
+    assert placeholder["last_refresh"] is None
+    assert placeholder["stale"] is False  # test_placeholder_status_is_not_stale
+    assert not list(settings.output_dir.rglob("index.html"))  # the first-start page is served from memory
 
 
 def test_interrupted_rate_limit_sleep_sends_no_request(tmp_path: Path) -> None:
@@ -351,7 +482,7 @@ def test_interrupted_rate_limit_sleep_sends_no_request(tmp_path: Path) -> None:
 
     settings = make_settings(tmp_path)
     site = Site()
-    fetcher = Fetcher(site.client(), settings.cache_dir)
+    fetcher = Fetcher(site.client(), settings.cache_dir, user_agent=settings.user_agent)
 
     def interrupted(seconds: float) -> None:
         raise RefreshInterrupted

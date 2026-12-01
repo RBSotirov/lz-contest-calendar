@@ -9,7 +9,7 @@ from datetime import timedelta
 from enum import Enum
 from pathlib import Path
 
-from lzcc.fetch import FetchError, Fetcher, atomic_write
+from lzcc.fetch import Fetcher, FetchError, atomic_write
 from lzcc.parse import Details, parse_details
 
 DETAILS_URL = "https://www.contestcalendar.com/contestdetails.php?ref={id}"

@@ -4,8 +4,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import load_fixture
 
+from conftest import load_fixture
 from lzcc.details import DetailStore, RateLimiter, Source
 from lzcc.fetch import Fetcher
 from lzcc.parse import parse_details
@@ -41,7 +41,11 @@ def make_store(
         seen.append(request)
         return (handler or default)(request)
 
-    fetcher = Fetcher(httpx.Client(transport=httpx.MockTransport(recording)), tmp_path)
+    fetcher = Fetcher(
+        httpx.Client(transport=httpx.MockTransport(recording)),
+        tmp_path,
+        user_agent="lz-contest-calendar/x (N0CALL; +https://example.org)",
+    )
     limiter = RateLimiter(clock=time.clock, sleep=time.sleep)
     store = DetailStore(fetcher, tmp_path, time.clock, limiter, **kwargs)
     return store, time, seen

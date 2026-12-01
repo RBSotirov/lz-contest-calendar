@@ -31,6 +31,9 @@ header:
 footer:
   attribution: "Data: WA7BNM Contest Calendar"
   attribution_url: "https://www.contestcalendar.com/"
+starting:
+  title: "First refresh in progress"
+  message: "The calendar is being prepared. Please try again in a minute."
 legend:
   title: "Mode legend"
   cw: "CW — telegraphy"

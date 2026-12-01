@@ -9,3 +9,4 @@ __pycache__/
 .venv/
 .worca-cc/
 *.bak-*
+.ruff_cache/

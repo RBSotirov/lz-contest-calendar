@@ -1,26 +1,75 @@
 # lz-contest-calendar
 
-Filtered ham radio contest calendar for LZ3RBS (KN12ln): a public page plus a private iCal feed.
+## 1. What it is and who it is for
 
-Data: [WA7BNM Contest Calendar](https://www.contestcalendar.com/), used under its Terms of Use
-(attributed public page, ICS for personal use only).
+A filtered contest calendar for amateur-radio operators. It serves a public bilingual (Bulgarian and
+English) page and a private iCal feed that you can subscribe to from your calendar app. Only the
+contests that match your modes, bands and name filters are listed.
+
+It was built for LZ3RBS (KN12ln) and runs on a homelab, but any operator can deploy it with their own
+`config.yaml`.
 
 - Spec: [SPEC.md](SPEC.md)
 - Agent rules: [CLAUDE.md](CLAUDE.md)
-- Config: copy `config.example.yaml` to `config.yaml`; set `ICS_TOKEN` in `.env`
-  (`openssl rand -hex 24` on the deploy host).
 
-## Run
+## 2. The WA7BNM Contest Calendar
 
-On the deploy host, copy the config (it is not committed) and put the token in `.env`:
+All contest data comes from the [WA7BNM Contest Calendar](https://www.contestcalendar.com/), the
+long-running calendar of amateur-radio contests run by Bruce Horn, WA7BNM. This project reads it
+politely (a refresh every few hours at most, cached responses, a User-Agent that names you and gives a
+contact URL) and attributes it on the public page.
+
+## 3. Quick start for another operator
 
 ```
+git clone <url-of-this-repository>
+cd lz-contest-calendar
 cp config.example.yaml config.yaml
 echo "ICS_TOKEN=$(openssl rand -hex 24)" > .env
+```
+
+Before you start anything, edit `config.yaml`. `config.example.yaml` is an LZ example (it names
+LZ3RBS), so adapt it to yourself:
+
+- Set `operator.callsign` and `operator.contact_url`. Both are required; they go into the User-Agent
+  sent to contestcalendar.com, so they must identify you, not the reference operator. The contact
+  URL must be ASCII (use punycode for an IDN).
+- Adapt the filters, `display.title` and the timezone.
+
+Then start the service:
+
+```
 docker compose up -d --build
 ```
 
-Environment variables:
+1. Open `http://<host>:8090/` for the public page.
+2. Subscribe to `http://<host>:8090/<ICS_TOKEN>/contests.ics` in your calendar app (personal use).
+
+`config.yaml` and `.env` are not committed and must never be.
+
+## 4. Configuration reference
+
+### `config.yaml`
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `operator.callsign` | none, required | Your callsign; sent in the User-Agent |
+| `operator.contact_url` | none, required | A URL where WA7BNM can reach you; sent in the User-Agent |
+| `refresh_hours` | `6` | Minimum `3` |
+| `window.days_ahead` | `35` | How far ahead contests are listed |
+| `modes.include` | see `config.example.yaml` | Contests are kept when their modes intersect this list (case-insensitive) |
+| `bands.include` | see `config.example.yaml` | Contests are kept when their bands intersect this list |
+| `exclude.name_patterns` | | Regexes; matching contests are dropped before any detail request |
+| `include.always` | | Regexes; matching contests bypass the exclusions and the mode/band filters (not the time window) |
+| `tags.manual[].match` | | Regex on the contest name |
+| `tags.manual[].label` | | Label shown on the page for contests matching `match` |
+| `display.timezone` | `Europe/Sofia` | Time zone used for display |
+| `display.title` | | Page title |
+
+Power class (QRP, low power) is not in the source data, so it is not guessed; use `tags.manual` to
+label contests yourself. For the exact filtering rules see [SPEC.md](SPEC.md).
+
+### Environment variables
 
 | Variable | Default | Notes |
 | --- | --- | --- |
@@ -31,25 +80,100 @@ Environment variables:
 | `TZ` | | time zone of the container |
 | `CONFIG_FILE` | `/config/config.yaml` | added for local development |
 
-Endpoints:
+## 5. Endpoints
 
-- `/` public page (bg), `/en/` public page (en)
-- `/<ICS_TOKEN>/contests.ics` private ICS feed
-- `/healthz` health check
+- `/` public page (bg), `/en/` public page (en). Until the first refresh finishes they answer `503`
+  with `Retry-After: 60` and a "first refresh in progress" page. `/en` without a slash redirects to
+  `/en/`.
+- `/<ICS_TOKEN>/contests.ics` private ICS feed.
+- `/status.json` static file with the last refresh time and counts. Its `stale` value is the one
+  written at refresh time, so it can lag behind `/healthz`.
+- `/healthz` answers `200` when fresh and `503` when stale. Stale means the last successful refresh is
+  older than 2 × `refresh_hours`. Before any success, the grace period is counted from process start.
+  After a restart following a long downtime, `/healthz` is therefore `503` until the first refresh
+  succeeds. The Docker `HEALTHCHECK` turns the container `unhealthy` on `503`.
+  `/healthz` is also `503` when `status.json` is missing, unreadable or corrupt.
+- The first-start page stays up for as long as the first refresh never succeeds (for example when
+  contestcalendar.com is unreachable); check the container log.
 
-## Test
+## 6. Development and tests
 
 Tests run offline; they never touch the network.
 
+Locally:
+
 ```
-pip install -e ".[test]"
+pip install -e ".[test,lint]"      # or: pip install -r requirements-dev.txt
 pytest
+ruff check .
+ruff format --check .
 ```
 
-In the container: `docker compose run --rm lzcc pytest`
+In a container (the `lzcc-test` service is in the `test` compose profile and runs with no network; naming
+it with `docker compose run` is enough to select it). `docker compose` needs `.env` to exist (see
+section 3), or use the `docker build --target test` path below:
 
-## Attribution
+```
+docker compose run --rm --build lzcc-test
+docker compose run --rm lzcc-test ruff check .
+docker compose run --rm lzcc-test ruff format --check .
+```
 
-Data comes from the WA7BNM Contest Calendar. The ICS feed is for personal use only.
+Or without compose:
+
+```
+docker build --target test -t lzcc-test .
+docker run --rm --network none lzcc-test
+```
+
+## 7. Updating dependencies (lock files)
+
+`requirements.txt` and `requirements-dev.txt` are hashed lock files in pip-tools format, generated from
+`pyproject.toml`. The image installs them with plain `pip --require-hashes`, so it needs no extra
+tool. Regenerate them with [uv](https://docs.astral.sh/uv/):
+
+```
+uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes -o requirements.txt
+uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes --extra test --extra lint -c requirements.txt -o requirements-dev.txt
+```
+
+Without a local Python or uv:
+
+```
+docker run --rm -v "$PWD":/src -w /src python:3.12-slim sh -c "pip install uv && \
+  uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes -o requirements.txt && \
+  uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes --extra test --extra lint -c requirements.txt -o requirements-dev.txt"
+```
+
+`pip-compile` gives equivalent output only when run under Python 3.12, because it is not universal.
+
+After updating, rebuild the image and run the tests (section 6).
+
+## 8. Upgrading from 1.0
+
+Deployment-visible changes in 1.1:
+
+1. `config.yaml` must gain `operator.callsign` and `operator.contact_url`. Without them the service
+   exits with code 2 and `error: config: operator.… is required`; a container restart-loops.
+2. The User-Agent becomes `lz-contest-calendar/1.1.0 (<callsign>; +<contact_url>)`.
+3. `/healthz` returns `503` (container `unhealthy`) when the last success is older than
+   2 × `refresh_hours`, including right after a restart following a long downtime, until the first
+   refresh succeeds. A corrupt `status.json` now gives `503` instead of `200`.
+4. The `/healthz` body and `status.json` gain the `stale` field.
+5. Before the first refresh, `/` and `/en/` answer `503` with `Retry-After: 60` (was `404`); `/en`
+   redirects to `/en/`.
+6. The image is built from the `runtime` target and no longer contains pytest. Use
+   `docker compose run --rm lzcc-test`, not `docker compose run --rm lzcc pytest`.
+7. Rebuild with `docker compose up -d --build`. Dependency versions are now pinned by the lock files.
+
+## 9. Attribution and terms
+
+Data comes from the [WA7BNM Contest Calendar](https://www.contestcalendar.com/), used under its
+[Terms of Use](https://contestcalendar.com/terms.php). The public page must stay attributed. The ICS
+feed is for personal use only and must never be linked publicly.
 
 Built with Worca on the homelab.
+
+## 10. License
+
+MIT, see [LICENSE](LICENSE).

@@ -27,16 +27,17 @@ import time
 import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 import yaml
 
 from lzcc.details import DetailStore, RateLimiter, Source
-from lzcc.fetch import FetchError, Fetcher, atomic_write
+from lzcc.fetch import Fetcher, FetchError, atomic_write, build_user_agent
 from lzcc.filters import FilterConfig, build_filter_config, cheap_filter, detail_filter
 from lzcc.ics import build_ics
 from lzcc.parse import (
@@ -50,7 +51,7 @@ from lzcc.parse import (
     parse_weekly_entries,
 )
 from lzcc.render import RenderStatus, render_pages
-from lzcc.server import make_server
+from lzcc.server import is_stale, make_server
 
 log = logging.getLogger("lzcc")
 
@@ -59,7 +60,10 @@ WEEKLY_URL = "https://www.contestcalendar.com/weeklycont.php"
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,}")
 TOKEN_RULE = "ICS_TOKEN must be at least 32 characters from A-Z, a-z, 0-9, '_' and '-'"
+CALLSIGN_RE = re.compile(r"[A-Z0-9]+(/[A-Z0-9]+)*")
+CALLSIGN_LENGTH = (3, 20)
 MIN_REFRESH_HOURS = 3.0
+STALE_FACTOR = 2
 STATUS_FILE = "status.json"
 ICS_FILE = "contests.ics"
 
@@ -78,6 +82,7 @@ class Settings:
     output_dir: Path
     cache_dir: Path
     port: int
+    user_agent: str
     refresh_hours: float
     filters: FilterConfig
     display: Mapping[str, Any]
@@ -87,6 +92,7 @@ class Settings:
 class Status:
     last_refresh: str | None = None
     last_success: str | None = None
+    stale: bool = False
     counts: Mapping[str, int] = field(default_factory=dict)
     sources: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     last_error: str | None = None
@@ -95,6 +101,7 @@ class Status:
         payload = {
             "last_refresh": self.last_refresh,
             "last_success": self.last_success,
+            "stale": self.stale,
             "counts": dict(self.counts),
             "sources": {url: dict(info) for url, info in self.sources.items()},
             "last_error": self.last_error,
@@ -132,6 +139,48 @@ def _number(value: Any, where: str) -> float:
     return float(value)
 
 
+def _operator(config: Mapping[str, Any]) -> tuple[str, str]:
+    """The validated, normalised `(callsign, contact_url)` that identify the operator."""
+    section = _section(config, "operator")
+    callsign = section.get("callsign")
+    if not isinstance(callsign, str) or not callsign.strip():
+        raise ConfigError(
+            "config: operator.callsign is required — set it to your amateur radio callsign "
+            "(it is sent in the User-Agent to contestcalendar.com)"
+        )
+    contact_url = section.get("contact_url")
+    if not isinstance(contact_url, str) or not contact_url.strip():
+        raise ConfigError(
+            "config: operator.contact_url is required — a https:// or mailto: contact for the "
+            "contestcalendar.com operator"
+        )
+
+    callsign = callsign.strip().upper()
+    low, high = CALLSIGN_LENGTH
+    if not CALLSIGN_RE.fullmatch(callsign) or not low <= len(callsign) <= high:
+        raise ConfigError(
+            f"config: operator.callsign {callsign!r} is not a valid callsign "
+            f"(letters, digits and '/', {low}-{high} characters)"
+        )
+
+    contact_url = contact_url.strip()
+    parts = urlsplit(contact_url)
+    if parts.scheme in ("http", "https"):
+        located = bool(parts.hostname) and contact_url.lower().startswith(f"{parts.scheme}://")
+    else:
+        located = re.fullmatch(r"mailto:[^@\s]+@[^@\s]+", contact_url, re.IGNORECASE) is not None
+    if (
+        not located
+        or not contact_url.isascii()
+        or any(c.isspace() or not c.isprintable() or c in "()" for c in contact_url)
+    ):
+        raise ConfigError(
+            "config: operator.contact_url must be an http(s):// URL with a host or a mailto: "
+            "address, ASCII only (punycode an IDN), without spaces or parentheses"
+        )
+    return callsign, contact_url
+
+
 def load_settings(env: Mapping[str, str], config_path: Path) -> Settings:
     """Build `Settings` from the environment and the YAML file at `config_path`."""
     token = env.get("ICS_TOKEN", "")
@@ -155,6 +204,8 @@ def load_settings(env: Mapping[str, str], config_path: Path) -> Settings:
         config = {}
     if not isinstance(config, Mapping):
         raise ConfigError(f"config file {config_path} must contain a mapping")
+
+    callsign, contact_url = _operator(config)
 
     refresh_hours = _number(config.get("refresh_hours", 6), "refresh_hours")
     if refresh_hours < MIN_REFRESH_HOURS:
@@ -188,6 +239,7 @@ def load_settings(env: Mapping[str, str], config_path: Path) -> Settings:
         output_dir=Path(env.get("OUTPUT_DIR", "/data/public")),
         cache_dir=Path(env.get("CACHE_DIR", "/data/cache")),
         port=port,
+        user_agent=build_user_agent(callsign, contact_url),
         refresh_hours=refresh_hours,
         filters=filters,
         display=display,
@@ -203,7 +255,7 @@ def load_settings_from_env(env: Mapping[str, str] | None = None) -> Settings:
 
 
 def _iso(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def read_status(output_dir: Path) -> Status:
@@ -213,12 +265,18 @@ def read_status(output_dir: Path) -> Status:
         return Status(
             last_refresh=data.get("last_refresh"),
             last_success=data.get("last_success"),
+            stale=bool(data.get("stale", False)),
             counts=data.get("counts") or {},
             sources=data.get("sources") or {},
             last_error=data.get("last_error"),
         )
     except (OSError, ValueError, AttributeError):
         return Status()
+
+
+def stale_after(settings: Settings) -> timedelta:
+    """How long the calendar may go without a successful refresh before it counts as stale."""
+    return timedelta(hours=STALE_FACTOR * settings.refresh_hours)
 
 
 def write_placeholder_status(output_dir: Path) -> None:
@@ -283,9 +341,7 @@ def _redact(text: str, token: str) -> str:
     return TOKEN_RE.sub("<ICS_TOKEN>", text.replace(token, "<ICS_TOKEN>"))
 
 
-def _write_outputs(
-    settings: Settings, occurrences: list[Occurrence], now: datetime, status: Status
-) -> None:
+def _write_outputs(settings: Settings, occurrences: list[Occurrence], now: datetime, status: Status) -> None:
     out = settings.output_dir
     feed_dir = out / settings.ics_token
     feed_dir.mkdir(parents=True, exist_ok=True)
@@ -307,13 +363,20 @@ def refresh_once(
     *,
     offline: bool = False,
     stop: threading.Event | None = None,
+    started_at: datetime | None = None,
 ) -> Status:
     """Fetch, filter and write all outputs; on failure keep the old outputs and record the error.
 
     `offline` marks a rebuild from the raw cache (the fetcher must not reach the network): the
-    resulting cache fallbacks are then not reported as errors.
+    resulting cache fallbacks are then not reported as errors. `started_at` is the process start,
+    the staleness reference while there is no `last_success`; it defaults to `now`.
     """
+    started_at = now if started_at is None else started_at
     previous = read_status(settings.output_dir)
+
+    def stale_for(last_success: str | None) -> bool:
+        return is_stale(last_success, now=now, started_at=started_at, max_age=stale_after(settings))
+
     sources: dict[str, dict[str, Any]] = {}
     try:
         store.start_refresh()
@@ -336,9 +399,12 @@ def refresh_once(
             key=lambda o: (o.window.start, o.contest.id),
         )
         errors = [f"{url}: {info['error']}" for url, info in sources.items() if info["error"]]
+        kept_success = bool(errors) or offline
+        last_success = previous.last_success if kept_success else _iso(now)
         status = Status(
             last_refresh=_iso(now),
-            last_success=previous.last_success if errors or offline else _iso(now),
+            last_success=last_success,
+            stale=stale_for(last_success) if kept_success else False,
             counts={
                 "listed": len(listed),
                 "after_cheap_filters": len(kept),
@@ -363,6 +429,7 @@ def refresh_once(
         failed = Status(
             last_refresh=_iso(now),
             last_success=previous.last_success,
+            stale=stale_for(previous.last_success),
             counts=previous.counts,
             sources=sources or previous.sources,
             last_error=message,
@@ -387,7 +454,7 @@ def cache_age(fetcher: Fetcher, now: datetime) -> timedelta | None:
     if not body_path.exists():
         return None
     if fetched_at.tzinfo is None:
-        fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+        fetched_at = fetched_at.replace(tzinfo=UTC)
     return now - fetched_at
 
 
@@ -396,11 +463,11 @@ class _OfflineTransport(httpx.BaseTransport):
         raise httpx.ConnectError("offline rebuild", request=request)
 
 
-def _rebuild_from_cache(settings: Settings, now_fn: Callable[[], datetime]) -> Status:
+def _rebuild_from_cache(settings: Settings, now_fn: Callable[[], datetime], started_at: datetime) -> Status:
     """Rebuild all outputs from the raw caches without any network access."""
     client = httpx.Client(transport=_OfflineTransport())
     try:
-        fetcher = Fetcher(client, settings.cache_dir)
+        fetcher = Fetcher(client, settings.cache_dir, user_agent=settings.user_agent)
         limiter = RateLimiter(0.0, clock=time.monotonic, sleep=time.sleep)
         store = DetailStore(
             fetcher,
@@ -409,13 +476,13 @@ def _rebuild_from_cache(settings: Settings, now_fn: Callable[[], datetime]) -> S
             limiter,
             max_requests=0,
         )
-        return refresh_once(settings, fetcher, store, now_fn(), offline=True)
+        return refresh_once(settings, fetcher, store, now_fn(), offline=True, started_at=started_at)
     finally:
         client.close()
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def run(
@@ -428,19 +495,23 @@ def run(
 ) -> None:
     """Serve `OUTPUT_DIR` in a daemon thread and refresh in this thread until `stop` is set."""
     stop = stop if stop is not None else threading.Event()
+    started_at = now_fn()
     if install_signal_handlers:
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, lambda *_: stop.set())
 
     write_placeholder_status(settings.output_dir)
-    server = make_server(settings.output_dir, settings.port)
+    server = make_server(
+        settings.output_dir, settings.port, stale_after=stale_after(settings), started_at=started_at, clock=now_fn
+    )
     server_thread = threading.Thread(target=server.serve_forever, name="http", daemon=True)
     server_thread.start()
 
     owns_client = client is None
     client = client if client is not None else httpx.Client()
     try:
-        fetcher = Fetcher(client, settings.cache_dir)
+        fetcher = Fetcher(client, settings.cache_dir, user_agent=settings.user_agent)
+
         def interruptible_sleep(seconds: float) -> None:
             if stop.wait(seconds):
                 raise RefreshInterrupted  # never send the next request before the interval is up
@@ -456,10 +527,10 @@ def run(
         age = cache_age(fetcher, now_fn())
         if age is not None and age < interval:
             log.info("cached 5-week page is %s old; rebuilding without network access", age)
-            _rebuild_from_cache(settings, now_fn)
+            _rebuild_from_cache(settings, now_fn, started_at)
             delay = (interval - age).total_seconds()
         while not stop.wait(delay):
-            refresh_once(settings, fetcher, store, now_fn(), stop=stop)
+            refresh_once(settings, fetcher, store, now_fn(), stop=stop, started_at=started_at)
             delay = interval.total_seconds()
     finally:
         server.shutdown()

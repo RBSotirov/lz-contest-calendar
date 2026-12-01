@@ -1,12 +1,12 @@
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 from conftest import FIXTURE_NOW
 from lzcc.parse import Contest, Details, Occurrence, Window
-from lzcc.render import RenderStatus, gcal_link, inline_hashes, render_pages
+from lzcc.render import RenderStatus, gcal_link, inline_hashes, render_pages, render_starting_pages
 
 CFG = {"timezone": "Europe/Sofia", "title": "Контести — LZ3RBS (KN12)"}
 STATUS = RenderStatus(last_refresh=FIXTURE_NOW)
@@ -57,7 +57,7 @@ def test_title_falls_back_to_i18n() -> None:
 
 def test_localized_weekday_and_month_names() -> None:
     # 2026-12-02 is a Wednesday
-    out = pages([occ(start=datetime(2026, 12, 2, 10, tzinfo=timezone.utc))])
+    out = pages([occ(start=datetime(2026, 12, 2, 10, tzinfo=UTC))])
     assert "сряда, 2 дек" in out["index.html"]
     assert "Wednesday, Dec 2" in out["en/index.html"]
 
@@ -66,7 +66,9 @@ def test_today_and_tomorrow_grouping() -> None:
     later_today = occ("Later Today", NOW + timedelta(hours=3))
     tomorrow = occ("Tomorrow One", NOW + timedelta(hours=20), cid="102")
     out = pages([tomorrow, later_today])["en/index.html"]
-    days = re.findall(r'<section class="day" data-date="([\d-]+)">\s*<h2 class="day-title">([^<]+)</h2>(.*?)</section>', out, re.S)
+    days = re.findall(
+        r'<section class="day" data-date="([\d-]+)">\s*<h2 class="day-title">([^<]+)</h2>(.*?)</section>', out, re.S
+    )
     assert [(d, t) for d, t, _ in days] == [("2026-11-30", "Today"), ("2026-12-01", "Tomorrow")]
     assert "Later Today" in days[0][2] and "Tomorrow One" in days[1][2]
     assert "Днес" in pages([later_today])["index.html"]
@@ -111,11 +113,21 @@ def test_no_cards_shows_empty_message() -> None:
     ("start", "hours", "local", "utc", "duration"),
     [
         # 2027-03-28: Sofia jumps 03:00 -> 04:00 (01:00 UTC); 22:00Z..02:00Z is 00:00..05:00 local
-        (datetime(2027, 3, 27, 22, tzinfo=timezone.utc), 4,
-         "28 Mar 00:00 – 28 Mar 05:00", "27 Mar 22:00 – 28 Mar 02:00", "4 h"),
+        (
+            datetime(2027, 3, 27, 22, tzinfo=UTC),
+            4,
+            "28 Mar 00:00 – 28 Mar 05:00",
+            "27 Mar 22:00 – 28 Mar 02:00",
+            "4 h",
+        ),
         # 2026-10-25: Sofia falls back 04:00 -> 03:00 (01:00 UTC); 23:00Z..02:00Z is 02:00..04:00 local
-        (datetime(2026, 10, 24, 23, tzinfo=timezone.utc), 3,
-         "25 Oct 02:00 – 25 Oct 04:00", "24 Oct 23:00 – 25 Oct 02:00", "3 h"),
+        (
+            datetime(2026, 10, 24, 23, tzinfo=UTC),
+            3,
+            "25 Oct 02:00 – 25 Oct 04:00",
+            "24 Oct 23:00 – 25 Oct 02:00",
+            "3 h",
+        ),
     ],
 )
 def test_sofia_vs_utc_across_dst(start: datetime, hours: int, local: str, utc: str, duration: str) -> None:
@@ -126,23 +138,27 @@ def test_sofia_vs_utc_across_dst(start: datetime, hours: int, local: str, utc: s
 
 
 def test_sofia_hours_shift_across_dst() -> None:
-    before = occ(start=datetime(2027, 3, 20, 10, tzinfo=timezone.utc), hours=2)  # EET, +2
-    after = occ(start=datetime(2027, 4, 3, 10, tzinfo=timezone.utc), hours=2, cid="102")  # EEST, +3
-    html = pages([before, after], datetime(2027, 3, 19, tzinfo=timezone.utc))["en/index.html"]
+    before = occ(start=datetime(2027, 3, 20, 10, tzinfo=UTC), hours=2)  # EET, +2
+    after = occ(start=datetime(2027, 4, 3, 10, tzinfo=UTC), hours=2, cid="102")  # EEST, +3
+    html = pages([before, after], datetime(2027, 3, 19, tzinfo=UTC))["en/index.html"]
     assert "12:00–14:00 · UTC 10:00–12:00" in html
     assert "13:00–15:00 · UTC 10:00–12:00" in html
 
 
 def test_duration_over_dst_is_computed_in_utc() -> None:
-    start = datetime(2027, 3, 27, 12, tzinfo=timezone.utc)  # Sat noon UTC to Sun noon UTC, 24 h real
+    start = datetime(2027, 3, 27, 12, tzinfo=UTC)  # Sat noon UTC to Sun noon UTC, 24 h real
     html = pages([occ(start=start, hours=24)], start - timedelta(days=1))["en/index.html"]
     assert "<dt>Duration</dt><dd>24 h</dd>" in html
 
 
 def test_gcal_link_round_trip() -> None:
     name = "R&D #1 100% Тест Състезание"
-    o = occ(name, datetime(2026, 12, 5, 18, 30, tzinfo=timezone.utc), cid="777",
-            details=Details(rules_url="https://example.org/rules?a=1&b=2"))
+    o = occ(
+        name,
+        datetime(2026, 12, 5, 18, 30, tzinfo=UTC),
+        cid="777",
+        details=Details(rules_url="https://example.org/rules?a=1&b=2"),
+    )
     url = gcal_link(o)
     parts = urlparse(url)
     assert (parts.scheme, parts.netloc, parts.path) == ("https", "calendar.google.com", "/calendar/render")
@@ -177,17 +193,17 @@ def test_links_in_expanded_card() -> None:
     assert 'href="https://www.contestcalendar.com/contestdetails.php?ref=42"' in html
     assert "https://calendar.google.com/calendar/render?action=TEMPLATE&amp;text=" in html
     assert "<dd>RST + zone</dd>" in html and "<dd>Some Club</dd>" in html
-    assert html.count("rel=\"noopener noreferrer\"") >= 4
+    assert html.count('rel="noopener noreferrer"') >= 4
 
 
 def test_name_is_not_a_link_and_cards_are_details() -> None:
     html = pages([occ("Plain Name")])["en/index.html"]
     assert '<details class="card"' in html and "<summary>" in html
-    assert re.search(r'<a [^>]*>\s*Plain Name', html) is None
+    assert re.search(r"<a [^>]*>\s*Plain Name", html) is None
 
 
 def test_data_attributes_for_js_contract() -> None:
-    start = datetime(2026, 12, 1, 10, tzinfo=timezone.utc)
+    start = datetime(2026, 12, 1, 10, tzinfo=UTC)
     o = occ(start=start, modes=frozenset({"SSB", "CW"}), bands=frozenset({"20m", "160m", "40m"}))
     html = pages([o])["en/index.html"]
     assert f'data-start="{int(start.timestamp())}" data-end="{int(start.timestamp()) + 7200}"' in html
@@ -244,8 +260,8 @@ def test_csp_friendly_markup() -> None:
     evil = occ("Name with style=x onclick=y")
     for html in pages([evil, occ(details=Details(rules_url="https://example.org/r"), cid="2")]).values():
         for tag in _tags(html):
-            assert not re.search(r'\sstyle\s*=', tag), tag
-            assert not re.search(r'\son[a-z]+\s*=', tag), tag
+            assert not re.search(r"\sstyle\s*=", tag), tag
+            assert not re.search(r"\son[a-z]+\s*=", tag), tag
             if tag.startswith("<script"):
                 assert "src" not in tag
             if tag.startswith("<link"):
@@ -285,3 +301,35 @@ def test_asset_dirs_exist_beside_the_imported_package() -> None:
 
     assert (render.TEMPLATES_DIR / "page.html.j2").is_file()
     assert (render.I18N_DIR / "bg.yaml").is_file() and (render.I18N_DIR / "en.yaml").is_file()
+
+
+def test_starting_pages_bilingual() -> None:
+    out = {k: v.decode("utf-8") for k, v in render_starting_pages().items()}
+    assert set(out) == {"index.html", "en/index.html"}
+    bg_title, en_title = "Първото обновяване е в ход", "First refresh in progress"
+    bg, en = out["index.html"], out["en/index.html"]
+    assert '<html lang="bg">' in bg and '<html lang="en">' in en
+    for html in (bg, en):
+        assert bg_title in html and en_title in html
+        assert 'http-equiv="refresh" content="60"' in html
+        assert 'href="https://www.contestcalendar.com/"' in html
+        assert "<script" not in html
+    assert bg.index(bg_title) < bg.index(en_title)
+    assert en.index(en_title) < en.index(bg_title)
+    assert "Данни: WA7BNM Contest Calendar" in bg
+    assert "Data: WA7BNM Contest Calendar" in en
+
+
+def test_starting_page_style_matches_csp_hash() -> None:
+    import base64
+    import hashlib
+
+    for html_bytes in render_starting_pages().values():
+        html = html_bytes.decode("utf-8")
+        styles = re.findall(r"<style>(.*?)</style>", html, re.S)
+        assert len(styles) == 1
+        digest = base64.b64encode(hashlib.sha256(styles[0].encode()).digest()).decode()
+        assert digest == inline_hashes()[1]
+        for tag in _tags(html):
+            assert not re.search(r"\sstyle\s*=", tag), tag
+            assert not re.search(r"\son[a-z]+\s*=", tag), tag

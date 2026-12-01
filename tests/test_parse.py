@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -20,7 +20,7 @@ from lzcc.parse import (
 
 
 def utc(*args: int) -> datetime:
-    return datetime(*args, tzinfo=timezone.utc)
+    return datetime(*args, tzinfo=UTC)
 
 
 def w(start: tuple[int, ...], end: tuple[int, ...]) -> Window:
@@ -31,9 +31,7 @@ def w(start: tuple[int, ...], end: tuple[int, ...]) -> Window:
 
 
 def test_single_window_weekly_form() -> None:
-    assert parse_windows("0000Z-0100Z, Monday ( Nov 30)", FIXTURE_NOW) == [
-        w((2026, 11, 30, 0), (2026, 11, 30, 1))
-    ]
+    assert parse_windows("0000Z-0100Z, Monday ( Nov 30)", FIXTURE_NOW) == [w((2026, 11, 30, 0), (2026, 11, 30, 1))]
 
 
 def test_single_window_plain_date() -> None:
@@ -41,21 +39,15 @@ def test_single_window_plain_date() -> None:
 
 
 def test_midnight_crossing_same_day_form() -> None:
-    assert parse_windows("2300Z-0100Z, Friday ( Dec 4)", FIXTURE_NOW) == [
-        w((2026, 12, 4, 23), (2026, 12, 5, 1))
-    ]
+    assert parse_windows("2300Z-0100Z, Friday ( Dec 4)", FIXTURE_NOW) == [w((2026, 12, 4, 23), (2026, 12, 5, 1))]
 
 
 def test_to_form_crossing_midnight() -> None:
-    assert parse_windows("2200Z, Dec 4 to 1600Z, Dec 6", FIXTURE_NOW) == [
-        w((2026, 12, 4, 22), (2026, 12, 6, 16))
-    ]
+    assert parse_windows("2200Z, Dec 4 to 1600Z, Dec 6", FIXTURE_NOW) == [w((2026, 12, 4, 22), (2026, 12, 6, 16))]
 
 
 def test_to_form_with_2400z_end() -> None:
-    assert parse_windows("0000Z, Dec 12 to 2400Z, Dec 13", FIXTURE_NOW) == [
-        w((2026, 12, 12), (2026, 12, 14))
-    ]
+    assert parse_windows("0000Z, Dec 12 to 2400Z, Dec 13", FIXTURE_NOW) == [w((2026, 12, 12), (2026, 12, 14))]
 
 
 @pytest.mark.parametrize(
@@ -98,9 +90,7 @@ def test_invalid_clock_is_a_warning() -> None:
 
 def test_year_rollover_start_in_december_now_in_january() -> None:
     now = utc(2027, 1, 2, 12)
-    assert parse_windows("2300Z, Dec 31 to 0100Z, Jan 1", now) == [
-        w((2026, 12, 31, 23), (2027, 1, 1, 1))
-    ]
+    assert parse_windows("2300Z, Dec 31 to 0100Z, Jan 1", now) == [w((2026, 12, 31, 23), (2027, 1, 1, 1))]
 
 
 def test_year_rollover_start_in_january_now_in_december() -> None:
@@ -110,9 +100,7 @@ def test_year_rollover_start_in_january_now_in_december() -> None:
 
 def test_end_before_start_month_rolls_into_next_year() -> None:
     now = utc(2026, 12, 30, 12)
-    assert parse_windows("2200Z, Dec 31 to 1600Z, Jan 2", now) == [
-        w((2026, 12, 31, 22), (2027, 1, 2, 16))
-    ]
+    assert parse_windows("2200Z, Dec 31 to 1600Z, Jan 2", now) == [w((2026, 12, 31, 22), (2027, 1, 2, 16))]
 
 
 def test_feb_29_only_in_leap_year() -> None:
@@ -273,16 +261,12 @@ def test_join_ids_fixture() -> None:
 def test_join_tolerates_trailing_parenthetical_in_name() -> None:
     win = w((2026, 12, 3, 0), (2026, 12, 3, 1))
     det = Details(modes_raw="CW")
-    joined = join_weekly(
-        [Listed("9", "CWops Test", (win,))], [WeeklyEntry("1", "CWops Test (CWT)", (win,), det)]
-    )
+    joined = join_weekly([Listed("9", "CWops Test", (win,))], [WeeklyEntry("1", "CWops Test (CWT)", (win,), det)])
     assert joined == {"9": det}
 
 
 def test_weekly_non_numeric_anchor_is_skipped_and_counted() -> None:
-    html = (
-        '<table><tr><td colspan="3" class="bgray"><strong><a name="x1">Evil</a>: 0000Z-0100Z, Dec 3</strong></td></tr></table>'
-    )
+    html = '<table><tr><td colspan="3" class="bgray"><strong><a name="x1">Evil</a>: 0000Z-0100Z, Dec 3</strong></td></tr></table>'
     stats = ParseStats()
     assert parse_weekly(html, FIXTURE_NOW, stats) == {}
     assert stats.warnings == 1

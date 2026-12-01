@@ -5,15 +5,21 @@ from __future__ import annotations
 import http.client
 import json
 import threading
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
+from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Iterator
 
 import pytest
 
-from lzcc.render import inline_hashes
-from lzcc.server import make_server
+from lzcc.render import inline_hashes, render_starting_pages
+from lzcc.server import is_stale, make_server
 
 SECRET = "TOP-SECRET-OUTSIDE-CONTENT"
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _csp() -> str:
@@ -59,6 +65,34 @@ def client(out: Path) -> Iterator[Client]:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+class FakeClock:
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture
+def stale_client(out: Path) -> Iterator[Callable[[FakeClock, datetime, timedelta], Client]]:
+    servers: list[tuple[ThreadingHTTPServer, threading.Thread]] = []
+
+    def start(clock: FakeClock, started_at: datetime, stale_after: timedelta) -> Client:
+        server = make_server(out, 0, stale_after=stale_after, started_at=started_at, clock=clock)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        servers.append((server, thread))
+        return Client(server.server_address[1])
+
+    try:
+        yield start
+    finally:
+        for server, thread in servers:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
 
 @pytest.mark.parametrize(
@@ -137,9 +171,16 @@ def test_root_serves_index(client: Client, out: Path) -> None:
     assert client.get("/?q=1")[2] == b"<p>home</p>"
 
 
-def test_security_headers_on_every_response(client: Client, out: Path) -> None:
+def test_security_headers_on_every_response(
+    client: Client, out: Path, stale_client: Callable[[FakeClock, datetime, timedelta], Client]
+) -> None:
     (out / "index.html").write_text("<p>home</p>")
     (out / "sub").mkdir()
+    clock = FakeClock(T0)
+    stale = stale_client(clock, T0 - timedelta(days=3), MAX_AGE)
+    (out / "status.json").write_text(json.dumps({"last_success": _iso(T0 - timedelta(hours=13)), "stale": False}))
+    stale_response = stale.get("/healthz")
+    (out / "status.json").unlink()
     responses = [
         client.get("/"),  # 200
         client.get("/missing.html"),  # 404
@@ -147,8 +188,9 @@ def test_security_headers_on_every_response(client: Client, out: Path) -> None:
         client.get("/sub"),  # 301
         client.request("BREW", "/"),  # 501
         client.get("/healthz"),  # 503
+        stale_response,  # 503, stale calendar
     ]
-    assert [r[0] for r in responses] == [200, 404, 405, 301, 501, 503]
+    assert [r[0] for r in responses] == [200, 404, 405, 301, 501, 503, 503]
     for _, headers, _ in responses:
         assert headers["content-security-policy"] == _csp()
         assert headers["x-content-type-options"] == "nosniff"
@@ -191,19 +233,146 @@ def test_healthz(client: Client, out: Path) -> None:
     status, headers, body = client.get("/healthz")
     assert status == 503
     assert headers["content-type"] == "application/json"
-    assert json.loads(body)
+    assert headers["cache-control"] == "no-store"
+    assert json.loads(body) == {"status": "unavailable"}
     assert str(out).encode() not in body
+    assert client.request("HEAD", "/healthz")[0] == 503
+
+    (out / "status.json").write_text("")
+    status, headers, body = client.get("/healthz")
+    assert status == 503
+    assert headers["cache-control"] == "no-store"
+    assert json.loads(body) == {"status": "unavailable"}
 
     (out / "status.json").write_text('{"ok": true}')
     status, headers, body = client.get("/healthz")
     assert status == 200
-    assert json.loads(body) == {"ok": True}
+    assert json.loads(body) == {"ok": True, "stale": False}
     assert headers["cache-control"] == "no-store"
     assert headers["content-type"] == "application/json"
     assert client.request("HEAD", "/healthz")[2] == b""
+
+
+@pytest.mark.parametrize("content", ["not json", "[1]", '"text"', "null"])
+def test_healthz_invalid_json_is_unavailable(client: Client, out: Path, content: str) -> None:
+    (out / "status.json").write_text(content)
+    status, headers, body = client.get("/healthz")
+    assert status == 503
+    assert json.loads(body) == {"status": "unavailable"}
+    assert headers["cache-control"] == "no-store"
+
+
+def test_healthz_fresh_success_is_200(
+    out: Path, stale_client: Callable[[FakeClock, datetime, timedelta], Client]
+) -> None:
+    status_data = {"last_success": _iso(T0 - timedelta(hours=1)), "stale": False, "errors": ["Ж"], "count": 3}
+    (out / "status.json").write_text(json.dumps(status_data))
+    client = stale_client(FakeClock(T0), T0 - timedelta(days=1), MAX_AGE)
+    status, _, body = client.get("/healthz")
+    assert status == 200
+    assert json.loads(body) == status_data
+
+
+def test_healthz_stale_success_is_503(
+    out: Path, stale_client: Callable[[FakeClock, datetime, timedelta], Client]
+) -> None:
+    status_data = {"last_success": _iso(T0 - MAX_AGE - timedelta(seconds=1)), "stale": False, "count": 3}
+    (out / "status.json").write_text(json.dumps(status_data))
+    client = stale_client(FakeClock(T0), T0 - timedelta(days=3), MAX_AGE)
+    status, headers, body = client.get("/healthz")
+    assert status == 503
+    assert headers["content-type"] == "application/json"
+    assert headers["cache-control"] == "no-store"
+    assert json.loads(body) == {**status_data, "stale": True}
+    assert json.loads((out / "status.json").read_text())["stale"] is False  # /healthz never rewrites the file
+
+
+def test_healthz_never_succeeded_grace_then_503(
+    out: Path, stale_client: Callable[[FakeClock, datetime, timedelta], Client]
+) -> None:
+    (out / "status.json").write_text(json.dumps({"last_success": None, "stale": False}))
+    clock = FakeClock(T0)
+    client = stale_client(clock, T0 - timedelta(hours=11), MAX_AGE)
+    status, _, body = client.get("/healthz")
+    assert (status, json.loads(body)["stale"]) == (200, False)
+    clock.now = T0 - timedelta(hours=11) + MAX_AGE + timedelta(seconds=1)
+    status, _, body = client.get("/healthz")
+    assert (status, json.loads(body)["stale"]) == (503, True)
 
 
 def test_overlong_path_is_a_404_not_a_dropped_connection(client: Client) -> None:
     status, headers, _ = client.get("/" + "a" * 300)
     assert status == 404
     assert "content-security-policy" in headers
+
+
+T0 = datetime(2026, 11, 30, 12, 0, 0, tzinfo=UTC)
+MAX_AGE = timedelta(hours=12)
+
+
+@pytest.mark.parametrize(
+    ("last_success", "now", "expected"),
+    [
+        (None, T0 + timedelta(hours=11), False),
+        (None, T0 + timedelta(hours=12), False),  # exactly at the boundary is fresh
+        (None, T0 + timedelta(hours=12, seconds=1), True),
+        (_iso(T0 - timedelta(days=1)), T0 + timedelta(minutes=1), True),  # older than the start
+        (_iso(T0 + timedelta(hours=1) - timedelta(hours=11)), T0 + timedelta(hours=1), False),
+        (_iso(T0 + timedelta(hours=1) - timedelta(hours=13)), T0 + timedelta(hours=1), True),
+        ("garbage", T0 + timedelta(hours=11), False),  # falls back to started_at
+        ("garbage", T0 + timedelta(hours=13), True),
+        (123, T0 + timedelta(hours=13), True),
+        ("2026-11-30T12:00:00Z", T0 + timedelta(hours=12, seconds=1), True),
+        ("2026-11-30T12:00:00+00:00", T0 + timedelta(hours=12, seconds=1), True),
+        ("2026-11-30T12:00:00Z", T0 + timedelta(hours=12), False),
+        ("2026-11-30T12:00:00", T0 + timedelta(hours=12), False),  # naive means UTC
+    ],
+)
+def test_is_stale_rules(last_success: object, now: datetime, expected: bool) -> None:
+    assert is_stale(last_success, now=now, started_at=T0, max_age=MAX_AGE) is expected
+
+
+@pytest.mark.parametrize(("path", "key"), [("/", "index.html"), ("/en/", "en/index.html")])
+def test_first_start_serves_503_page(client: Client, path: str, key: str) -> None:
+    expected = render_starting_pages()[key]
+    status, headers, body = client.get(path)
+    assert status == 503
+    assert headers["content-type"] == "text/html; charset=utf-8"
+    assert headers["retry-after"] == "60"
+    assert headers["cache-control"] == "no-store"
+    assert headers["content-security-policy"] == _csp()
+    assert headers["x-content-type-options"] == "nosniff"
+    assert headers["referrer-policy"] == "no-referrer"
+    assert body == expected
+
+    status, headers, body = client.request("HEAD", path)
+    assert status == 503
+    assert headers["retry-after"] == "60"
+    assert headers["cache-control"] == "no-store"
+    assert headers["content-security-policy"] == _csp()
+    assert body == b""
+
+
+def test_first_start_en_without_slash_redirects(client: Client) -> None:
+    status, headers, _ = client.get("/en")
+    assert status == 301
+    assert headers["location"] == "/en/"
+
+
+def test_first_start_page_disappears_once_index_exists(client: Client, out: Path) -> None:
+    (out / "index.html").write_text("<p>real bg</p>")
+    status, _, body = client.get("/")
+    assert (status, body) == (200, b"<p>real bg</p>")
+    assert client.get("/en/")[0] == 503
+    (out / "en").mkdir()
+    assert client.get("/en/")[0] == 503  # a directory without an index is still "first start"
+    (out / "en" / "index.html").write_text("<p>real en</p>")
+    status, _, body = client.get("/en/")
+    assert (status, body) == (200, b"<p>real en</p>")
+    assert client.get("/en")[0] == 301
+
+
+@pytest.mark.parametrize("path", ["/index.html", "/missing.html", "/en/index.html"])
+def test_first_start_does_not_affect_other_paths(client: Client, path: str) -> None:
+    assert client.get(path)[0] == 404
+    assert client.get("/healthz")[0] == 503

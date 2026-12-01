@@ -1,7 +1,8 @@
 # LZ Contest Calendar — specification
 
 A small service that reads the **WA7BNM Contest Calendar** (contestcalendar.com), filters it to the
-contests LZ3RBS (KN12ln, Bulgaria) actually cares about, and publishes:
+contests the operator configured in `config.yaml` actually cares about (LZ3RBS, KN12ln, Bulgaria is
+the reference deployment; no identity is hard-coded), and publishes:
 
 1. a **private iCal feed** (`.ics`) for personal subscription in Google Calendar, and
 2. a **public, modern, bilingual (Bulgarian / English) web page** listing the filtered contests,
@@ -41,13 +42,23 @@ WA7BNM Terms of Use: https://contestcalendar.com/terms.php
 - List refresh (5-week + 8-day): at most once every 6 hours (configurable, minimum 3 h).
 - Detail pages: fetched only for contests that passed the name/time filters; cached on disk for
   **7 days** per ID; at most **1 request every 2 seconds**; at most 100 detail requests per refresh.
-- `User-Agent: lz-contest-calendar/<version> (LZ3RBS; +https://lz3rbs.com)`.
+- `User-Agent: lz-contest-calendar/<version> (<operator.callsign>; +<operator.contact_url>)`, with
+  both values taken from `config.yaml`. The service refuses to start without them.
 - `If-Modified-Since` / `ETag` when the server provides them.
 - Raw responses cached on disk; on fetch errors, fall back to the cache and report it in `status.json`.
 
 ## Filtering (`config.yaml`)
 
-All filters come from `config.yaml` (see `config.example.yaml`). Two stages:
+All filters come from `config.yaml` (see `config.example.yaml`). The `operator` section identifies
+who runs the service (used in the User-Agent); both keys are required:
+
+- `operator.callsign`: stripped and upper-cased; must match `[A-Z0-9]+(/[A-Z0-9]+)*`; 3–20
+  characters.
+- `operator.contact_url`: stripped; must start with `https://` or `http://` (with a host) or
+  `mailto:` (with a non-empty part on each side of `@`); ASCII only (punycode an IDN); no
+  whitespace, control characters, `(` or `)`.
+
+Two filter stages:
 
 1. **Cheap filters, before any detail request:** time window (`window.days_ahead`, not ended yet)
    and `exclude.name_patterns`. `include.always` overrides the exclusion (not the time window).
@@ -128,7 +139,8 @@ Written to `OUTPUT_DIR` (default `/data/public`), atomically (temp file, then re
   (hash of contest ID + start), times in UTC, `SUMMARY` = name (+ mode), `DESCRIPTION` with modes,
   bands, rules URL and the WA7BNM details URL, `URL` = rules URL.
 - `status.json`: last refresh, counts (listed / after cheap filters / details fetched / from cache /
-  included / needs_review), last error if any.
+  included / needs_review), last error if any, and `stale` (the staleness value at write time, see
+  `/healthz` below).
 
 ## Runtime
 
@@ -138,16 +150,28 @@ Written to `OUTPUT_DIR` (default `/data/public`), atomically (temp file, then re
   `Content-Type`, `Cache-Control: max-age=300` for HTML, and security headers
   (`Content-Security-Policy` allowing only inline script/style of the page itself,
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`).
-- `GET /healthz` returns 200 with `status.json`.
+- First start: until the first successful refresh, `/` and `/en/` answer `503` with
+  `Retry-After: 60` and a bilingual "first refresh in progress" page. That page is never cached
+  and never written to the output directory. `/en` without a slash redirects to `/en/`.
+- `GET /healthz` returns `200` when fresh and `503` when stale or when `status.json` is
+  unavailable (missing, unreadable, invalid JSON or not an object). Stale means
+  `now − reference > 2 × refresh_hours`, where the reference is `last_success` or, when there is
+  none, the process start time. The body is `status.json` with `stale` computed live.
 - Configuration: `config.yaml` (mounted read-only) plus environment variables `ICS_TOKEN`
   (required, 32+ characters), `OUTPUT_DIR`, `CACHE_DIR`, `PORT`, `TZ`.
 - Dependencies: keep minimal. Allowed: `httpx`, `beautifulsoup4`, `icalendar`, `jinja2`,
-  `pyyaml`, `pytest`. Anything else needs a reason in the PR description.
-- `Dockerfile`: `python:3.12-slim`, non-root user (uid 1000), no build tools left in the image,
-  `HEALTHCHECK` on `/healthz`.
+  `pyyaml`, `pytest`, and `ruff` (dev-only, lint and format). Anything else needs a reason in the
+  PR description. Pins live in `requirements.txt` / `requirements-dev.txt` (hashed, pip-tools
+  format). uv and pip-tools are maintainer tools, not dependencies.
+- `Dockerfile`: multi-stage (`base`, `test`, `runtime`) on `python:3.12-slim`. The `runtime` image
+  has runtime dependencies only, installed from the lock with `--require-hashes`, a non-root user
+  (uid 1000), no build tools left in the image, and a `HEALTHCHECK` on `/healthz` that goes
+  unhealthy when the service is stale.
 - `compose.yml` for the homelab: one service, `restart: unless-stopped`, named volumes for cache
   and output, `config.yaml` bind-mounted read-only, `env_file: .env`, port `8090:8090` published
-  on the LAN (it will sit behind Caddy).
+  on the LAN (it will sit behind Caddy). A second service, `lzcc-test` (profile `test`,
+  `network_mode: none`), runs the test stage.
+- License: MIT.
 
 ## Tests
 
@@ -158,8 +182,10 @@ Written to `OUTPUT_DIR` (default `/data/public`), atomically (temp file, then re
   UTC → Europe/Sofia conversion (incl. DST change), detail-cache expiry and the request rate limit
   (with a fake clock, no real sleeping), ICS validity (parse it back with `icalendar`), stable
   UIDs, both language pages render with no missing translation keys, the Google Calendar link
-  encoding, and the HTTP server refusing path traversal and non-GET methods.
-- CI is not required yet; `pytest` must pass locally in the container.
+  encoding, and the HTTP server refusing path traversal and non-GET methods. Also cover operator
+  validation, staleness (`status.json` and `/healthz`), the first-start page and packaging checks.
+- CI is not required yet; `pytest`, `ruff check .` and `ruff format --check .` must pass locally
+  or in the `test` container.
 
 ## Out of scope (v1)
 

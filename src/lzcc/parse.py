@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 from bs4 import BeautifulSoup, Tag
@@ -27,10 +27,7 @@ log = logging.getLogger(__name__)
 
 _ID_RE = re.compile(r"[0-9]{1,9}")
 _MONTHS = {
-    m: i
-    for i, m in enumerate(
-        ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1
-    )
+    m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)
 }
 
 # Empty cells and the source's "nothing here" placeholder carry no data.
@@ -125,9 +122,7 @@ _DAY = r"([A-Za-z]{3})[A-Za-z]*\s+(\d{1,2})"
 # Trailing "(CW)" style suffix is tolerated and ignored.
 _SUFFIX = r"\s*(?:\([^)]*\))?\s*"
 # "0000Z-0100Z, Monday ( Nov 30)", "0000Z-0300Z, Dec 3", "1800Z-1900Z, Dec 3 (CW)"
-_SAME_DAY_RE = re.compile(
-    rf"{_TIME}\s*-\s*{_TIME},\s*(?:[A-Za-z]+\s*\(\s*)?{_DAY}\s*\)?{_SUFFIX}"
-)
+_SAME_DAY_RE = re.compile(rf"{_TIME}\s*-\s*{_TIME},\s*(?:[A-Za-z]+\s*\(\s*)?{_DAY}\s*\)?{_SUFFIX}")
 # "2200Z, Dec 4 to 1600Z, Dec 6"
 _RANGE_RE = re.compile(rf"{_TIME},\s*{_DAY}\s+to\s+{_TIME},\s*{_DAY}{_SUFFIX}")
 _LINE_SPLIT_RE = re.compile(r"<br\s*/?>|[\r\n]+", re.IGNORECASE)
@@ -149,7 +144,7 @@ def _month(name: str) -> int:
 
 
 def _on(year: int, month: int, day: int, clock: timedelta) -> datetime:
-    return datetime(year, month, day, tzinfo=timezone.utc) + clock
+    return datetime(year, month, day, tzinfo=UTC) + clock
 
 
 def _infer_start(month: int, day: int, clock: timedelta, now: datetime) -> datetime:
@@ -294,9 +289,7 @@ def parse_details(html: str) -> Details:
     return _details_from_rows(soup.find_all("tr"))
 
 
-def parse_weekly_entries(
-    html: str, now: datetime, stats: ParseStats | None = None
-) -> list[WeeklyEntry]:
+def parse_weekly_entries(html: str, now: datetime, stats: ParseStats | None = None) -> list[WeeklyEntry]:
     stats = stats if stats is not None else ParseStats()
     soup = BeautifulSoup(html, "html.parser")
     entries: list[WeeklyEntry] = []
@@ -322,9 +315,7 @@ def parse_weekly_entries(
             if row.find("td", class_="bgray"):
                 break
             rows.append(row)
-        entries.append(
-            WeeklyEntry(key, name, tuple(parse_windows(time_text, now, stats)), _details_from_rows(rows))
-        )
+        entries.append(WeeklyEntry(key, name, tuple(parse_windows(time_text, now, stats)), _details_from_rows(rows)))
     return entries
 
 
@@ -333,7 +324,7 @@ def parse_weekly(html: str, now: datetime | None = None, stats: ParseStats | Non
 
     ``now`` is only needed for the time text, which this mapping drops; it defaults to the current time.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     return {e.anchor: e.details for e in parse_weekly_entries(html, now, stats)}
 
 

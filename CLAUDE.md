@@ -8,13 +8,14 @@
   requests in total, with the User-Agent from SPEC.md. Tests must run offline.
 - Respect the WA7BNM Terms of Use described in SPEC.md (attribution on the public page, ICS on a
   private token path only).
-- Keep dependencies to the allowed list in SPEC.md. No frontend frameworks, CDNs, external fonts or
-  scripts; the page's JS is small inline vanilla JS.
+- Keep dependencies to the allowed list in SPEC.md (`ruff` is allowed as dev-only). Any dependency
+  change regenerates both lock files (the commands are in the README). No frontend frameworks,
+  CDNs, external fonts or scripts; the page's JS is small inline vanilla JS.
 - Code style: type hints, no global state besides config. Layout:
 
   ```
   src/lzcc/
-    fetch.py      # HTTP client, User-Agent, ETag/If-Modified-Since, raw response cache
+    fetch.py      # HTTP client, User-Agent from config, ETag/If-Modified-Since, raw response cache
     details.py    # contest detail pages: 7-day cache per ID, rate limit, request cap
     parse.py      # 5-week, 8-day and detail page parsers, time windows
     filters.py    # both filter stages, normalisation, include.always, manual tags
@@ -30,5 +31,6 @@
 
 - UI text: every string the visitor sees comes from `i18n/*.yaml`; both files must have the same
   keys (a test checks it).
-- Every change: `pytest` passes before you finish. Mention in the PR what you could not test.
+- Every change: `pytest`, `ruff check .` and `ruff format --check .` all pass before you finish.
+  Mention in the PR what you could not test.
 - Do not touch anything outside this repository.
