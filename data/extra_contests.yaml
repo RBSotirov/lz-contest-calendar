@@ -1,0 +1,21 @@
+# Curated local contests that the WA7BNM calendar does not list.
+#
+# Only contests with CONFIRMED FUTURE dates belong here, each with the source_url that confirms the
+# date. No placeholders, no past-year entries: an entry that has already ended is skipped, and one
+# starting more than 400 days from now is rejected as a likely wrong year. A broken entry is skipped
+# with a warning (log and status.json); it never stops the service.
+#
+# The file is a YAML list. Example entry (remove the leading "# " to use it):
+#
+# - name: Example Local Contest            # required
+#   organizer: Radio Club Example (LZ0XXX) # required
+#   start: "2027-01-30T15:30+02:00"        # required, ISO 8601 WITH a UTC offset (no offset = rejected)
+#   end: "2027-01-30T18:30+02:00"          # required, after start; LZT is +02:00 in winter, +03:00 in summer
+#   source_url: https://example.org/lz     # required, https: where the date was confirmed
+#   modes: [CW, SSB]                       # optional: CW, SSB, FT8, FT4, DIGITAL, RTTY, FM, AM, PSK, SSTV
+#   bands: [80m, 40m]                      # optional: 160m, 80m, 40m, 20m, 15m, 10m, 6m, 2m, 70cm, ...
+#   rules_url: https://example.org/rules   # optional, https
+#   log_deadline: 48h                      # optional: hours (48h) or days (7d) after the end
+#   notes: Free text shown on the card.    # optional, at most 500 characters
+#
+# Without modes or bands the contest is shown with an "incomplete data" marker.

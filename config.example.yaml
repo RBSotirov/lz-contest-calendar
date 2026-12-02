@@ -4,6 +4,7 @@
 operator:
   callsign: LZ3RBS        # replace with your own; sent in the User-Agent to contestcalendar.com
   contact_url: https://lz3rbs.com  # replace with your own; sent in the User-Agent to contestcalendar.com
+  qrz_url: https://www.qrz.com/db/LZ3RBS  # optional; shown in the footer as "<callsign> on QRZ"; https only
 
 refresh_hours: 6          # minimum 3 (be polite to WA7BNM)
 
@@ -39,3 +40,8 @@ tags:
 display:
   timezone: Europe/Sofia
   title: "Контести — LZ3RBS (KN12)"
+  links:                  # optional footer links, shown in this order; https only, open in a new tab
+    - url: https://bfra.bg/
+      label: { bg: "БФРЛ", en: "BFRA" }   # a missing bg label falls back to en
+    - url: https://vhfcontest.bfra.bg/
+      label: { bg: "БФРЛ УКВ контести", en: "BFRA VHF contests" }

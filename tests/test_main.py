@@ -1,8 +1,10 @@
 import json
 import logging
 import os
+import re
 import threading
-from datetime import timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -16,10 +18,15 @@ from lzcc.main import (
     WEEKLY_URL,
     ConfigError,
     Settings,
+    Status,
+    _merge_extras,
     load_settings,
+    read_status,
     refresh_once,
     run,
 )
+from lzcc.parse import Contest, Window
+from lzcc.render import Footer
 
 TOKEN = "Tok3n_" + "abcdefghij-" * 3
 EXAMPLE_CONFIG = Path(__file__).parents[1] / "config.example.yaml"
@@ -498,3 +505,234 @@ def test_interrupted_rate_limit_sleep_sends_no_request(tmp_path: Path) -> None:
     with pytest.raises(RefreshInterrupted):
         store.get("699")
     assert site.requests == []
+
+
+# --- curated extra contests -------------------------------------------------------------------
+
+
+def extra_entry(name: str, start: str, hours: int = 2, **fields: str) -> str:
+    """One YAML entry; ``start`` is ``YYYY-MM-DDTHH:MM`` in UTC."""
+    begin = datetime.fromisoformat(start + ":00+00:00")
+    lines = [
+        f"- name: {name}",
+        "  organizer: Test Club",
+        f'  start: "{begin:%Y-%m-%dT%H:%M}+00:00"',
+        f'  end: "{begin + timedelta(hours=hours):%Y-%m-%dT%H:%M}+00:00"',
+        "  source_url: https://example.org/src",
+        *(f"  {key}: {value}" for key, value in fields.items()),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def refresh_with_extras(tmp_path: Path, text: str | None, now: datetime = FIXTURE_NOW) -> tuple[Settings, Status]:
+    settings = make_settings(tmp_path)
+    extra_file = tmp_path / "extra.yaml"
+    if text is not None:
+        extra_file.write_text(text, encoding="utf-8")
+    settings = replace(settings, extra_path=extra_file)
+    fetcher, store = make_parts(settings, Site())
+    return settings, refresh_once(settings, fetcher, store, now)
+
+
+def page(settings: Settings) -> str:
+    return (settings.output_dir / "en/index.html").read_text(encoding="utf-8")
+
+
+def test_extras_follow_window_and_exclusions_but_skip_mode_and_band_filters(tmp_path: Path) -> None:
+    text = (
+        extra_entry("LZ Local Cup", "2026-12-05T10:00", modes="[SSB]", bands="[80m]")
+        + extra_entry("Plain QSO Party", "2026-12-05T12:00")
+        + extra_entry("LZ Big QSO Party", "2026-12-05T14:00")
+        + extra_entry("Slow Speed Local", "2026-12-06T10:00")
+        + extra_entry("Far Future Cup", "2027-01-30T10:00")
+        + extra_entry("Window Edge Cup", "2027-01-05T10:00")
+    )
+    settings, status = refresh_with_extras(tmp_path, text)
+    html = page(settings)
+    assert status.warnings == []
+    assert status.counts["extra_loaded"] == 6
+    assert status.counts["extra_included"] == 3
+    assert status.counts["included"] == 5 + 3
+    assert "LZ Local Cup" in html  # SSB-only and 80m-only: curated, so no mode/band filter
+    assert "Plain QSO Party" not in html  # exclude.name_patterns
+    assert "LZ Big QSO Party" in html  # include.always overrides the exclusion
+    assert "Far Future Cup" not in html and "Window Edge Cup" not in html  # outside the 35-day window
+    ics = (settings.output_dir / TOKEN / "contests.ics").read_text(encoding="utf-8")
+    assert "SUMMARY:LZ Local Cup" in ics
+
+
+def test_extra_tags_are_lz_plus_matching_manual_labels_without_repeats(tmp_path: Path) -> None:
+    text = extra_entry("LZ Local Cup", "2026-12-05T10:00") + extra_entry("Slow Speed Local", "2026-12-06T10:00")
+    settings, _ = refresh_with_extras(tmp_path, text)
+    html = page(settings)
+    card = html[html.index("Slow Speed Local") :].split("</summary>")[0]
+    assert card.count('<span class="tag">LZ</span>') == 1
+    assert '<span class="tag">qrp-friendly</span>' in card
+    lz_card = html[html.index("LZ Local Cup") :].split("</summary>")[0]
+    assert lz_card.count('<span class="tag">LZ</span>') == 1  # tags.manual "^LZ " adds LZ again
+
+
+def test_extra_without_modes_or_bands_needs_review(tmp_path: Path) -> None:
+    settings, status = refresh_with_extras(tmp_path, extra_entry("LZ Local Cup", "2026-12-05T10:00", bands="[80m]"))
+    assert status.counts["needs_review"] == 1
+    assert "Incomplete data" in page(settings)
+
+
+def test_duplicate_of_a_wa7bnm_occurrence_keeps_wa7bnm_and_merges_notes(tmp_path: Path) -> None:
+    text = extra_entry("k1usn SLOW speed test!", "2026-12-04T20:00", notes="Club note") + extra_entry(
+        "K1USN Slow Speed Test", "2026-12-07T20:00", notes="Different start"
+    )
+    settings, status = refresh_with_extras(tmp_path, text)
+    assert status.counts["extra_loaded"] == 2
+    assert status.counts["extra_included"] == 1  # only the different start survives as an extra
+    ics = (settings.output_dir / TOKEN / "contests.ics").read_text(encoding="utf-8")
+    assert ics.count("SUMMARY:K1USN Slow Speed Test") == 2  # the WA7BNM window + the extra of another day
+    assert "Notes: Club note" in ics
+    assert "Different start" in ics
+    assert "ref=681" in ics  # the WA7BNM event is the one that stayed
+
+
+def test_extra_is_kept_when_its_wa7bnm_twin_was_filtered_out(tmp_path: Path) -> None:
+    # "NCCC Sprint" (2026-12-04T02:30Z) is excluded by exclude.name_patterns; the curated copy has no
+    # "NCCC " prefix match problem because it is named differently only by case.
+    settings, status = refresh_with_extras(tmp_path, extra_entry("nccc sprint", "2026-12-04T02:30"))
+    assert status.counts["extra_included"] == 1
+    assert "nccc sprint" in page(settings)
+
+
+def test_broken_extras_file_never_stops_the_refresh(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        settings, status = refresh_with_extras(tmp_path, "- name: [unclosed")
+    assert status.last_error is None
+    assert status.counts["included"] == 5 and status.counts["extra_loaded"] == 0
+    assert len(status.warnings) == 1 and "extra_loaded" not in status.warnings[0]
+    assert read_json(settings.output_dir / "status.json")["warnings"] == status.warnings
+    assert status.warnings[0] in caplog.text
+    assert (settings.output_dir / "index.html").is_file()
+
+
+def test_a_bad_entry_is_reported_and_the_rest_load(tmp_path: Path) -> None:
+    text = extra_entry("Good Cup", "2026-12-05T10:00") + extra_entry("Bad Cup", "2026-12-05T11:00", modes="[MORSE]")
+    settings, status = refresh_with_extras(tmp_path, text)
+    assert [w.split(":")[0] for w in status.warnings] == ["Bad Cup"]
+    assert "Good Cup" in page(settings) and "Bad Cup" not in page(settings)
+
+
+def test_status_warnings_are_bounded(tmp_path: Path) -> None:
+    text = "".join(extra_entry(f"Bad {i}", "2026-12-05T10:00", modes="[MORSE]") for i in range(30))
+    _, status = refresh_with_extras(tmp_path, text)
+    assert len(status.warnings) == 20
+
+
+def test_missing_extras_file_is_fine(tmp_path: Path) -> None:
+    settings, status = refresh_with_extras(tmp_path, None)
+    assert status.warnings == [] and status.counts["extra_loaded"] == 0
+    assert read_json(settings.output_dir / "status.json")["warnings"] == []
+
+
+def test_failed_refresh_keeps_the_previous_warnings(tmp_path: Path) -> None:
+    settings, first = refresh_with_extras(tmp_path, "- name: [unclosed")
+    cold = replace(settings, cache_dir=tmp_path / "empty-cache")
+    fetcher, store = make_parts(cold, Site(status=503))
+    failed = refresh_once(cold, fetcher, store, FIXTURE_NOW + timedelta(hours=6))
+    assert failed.last_error is not None
+    assert failed.warnings == first.warnings != []
+    assert read_json(settings.output_dir / "status.json")["warnings"] == first.warnings
+
+
+def test_status_json_without_warnings_still_reads(tmp_path: Path) -> None:
+    (tmp_path / "status.json").write_text('{"last_refresh": "2026-01-01T00:00:00Z", "counts": {}}', encoding="utf-8")
+    assert read_status(tmp_path).warnings == []
+
+
+# --- footer config ----------------------------------------------------------------------------
+
+FOOTER_YAML = """
+operator:
+  callsign: LZ3RBS
+  contact_url: https://lz3rbs.com
+  qrz_url: https://www.qrz.com/db/LZ3RBS
+display:
+  links:
+    - url: https://bfra.bg/
+      label: { bg: "БФРЛ", en: "BFRA" }
+    - url: https://vhfcontest.bfra.bg/
+      label: { en: "BFRA VHF contests" }
+"""
+
+
+def test_footer_config_is_parsed(tmp_path: Path) -> None:
+    settings = load_operator(tmp_path, FOOTER_YAML)
+    assert settings.footer.qrz == ("https://www.qrz.com/db/LZ3RBS", "LZ3RBS")
+    assert [(link.url, dict(link.labels)) for link in settings.footer.links] == [
+        ("https://bfra.bg/", {"bg": "БФРЛ", "en": "BFRA"}),
+        ("https://vhfcontest.bfra.bg/", {"en": "BFRA VHF contests"}),
+    ]
+    assert "links" not in settings.display
+
+
+def test_footer_is_empty_without_the_keys(tmp_path: Path) -> None:
+    settings = load_operator(tmp_path, operator_yaml())
+    assert settings.footer == Footer()
+
+
+def test_example_config_has_the_lz_footer_example() -> None:
+    settings = load_settings({"ICS_TOKEN": TOKEN}, EXAMPLE_CONFIG)
+    assert settings.footer.qrz == ("https://www.qrz.com/db/LZ3RBS", "LZ3RBS")
+    assert [link.url for link in settings.footer.links] == ["https://bfra.bg/", "https://vhfcontest.bfra.bg/"]
+    assert settings.footer.links[1].labels["bg"] == "БФРЛ УКВ контести"
+
+
+@pytest.mark.parametrize(
+    ("extra_yaml", "key"),
+    [
+        ("operator: {callsign: LZ3RBS, contact_url: 'https://x.org', qrz_url: 'http://qrz.com/db/X'}\n", "qrz_url"),
+        ("operator: {callsign: LZ3RBS, contact_url: 'https://x.org', qrz_url: 'javascript:alert(1)'}\n", "qrz_url"),
+        ("operator: {callsign: LZ3RBS, contact_url: 'https://x.org', qrz_url: ''}\n", "qrz_url"),
+        ("display: {links: 'https://bfra.bg/'}\n", "display.links"),
+        ("display: {links: ['https://bfra.bg/']}\n", "display.links"),
+        ("display: {links: [{url: 'http://bfra.bg/', label: {en: A}}]}\n", "links[0].url"),
+        ("display: {links: [{url: 'javascript:alert(1)', label: {en: A}}]}\n", "links[0].url"),
+        ("display: {links: [{label: {en: A}}]}\n", "links[0].url"),
+        ("display: {links: [{url: 'https://bfra.bg/'}]}\n", "links[0].label"),
+        ("display: {links: [{url: 'https://bfra.bg/', label: BFRA}]}\n", "links[0].label"),
+        ("display: {links: [{url: 'https://bfra.bg/', label: {bg: Б}}]}\n", "links[0].label.en"),
+        ("display: {links: [{url: 'https://bfra.bg/', label: {en: ''}}]}\n", "links[0].label.en"),
+        ("display: {links: [{url: 'https://bfra.bg/', label: {en: A, bg: 5}}]}\n", "links[0].label.bg"),
+    ],
+)
+def test_bad_footer_config_is_rejected(tmp_path: Path, extra_yaml: str, key: str) -> None:
+    text = extra_yaml if extra_yaml.startswith("operator") else OPERATOR_YAML + extra_yaml
+    with pytest.raises(ConfigError, match=re.escape(key)):
+        load_operator(tmp_path, text)
+
+
+def test_unknown_label_language_is_ignored_with_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    text = OPERATOR_YAML + "display: {links: [{url: 'https://bfra.bg/', label: {en: A, de: B}}]}\n"
+    with caplog.at_level(logging.WARNING):
+        settings = load_operator(tmp_path, text)
+    assert dict(settings.footer.links[0].labels) == {"en": "A"}
+    assert "de" in caplog.text
+
+
+def test_footer_reaches_the_rendered_page(tmp_path: Path) -> None:
+    settings = replace(load_operator(tmp_path, FOOTER_YAML), output_dir=tmp_path / "public", cache_dir=tmp_path / "c")
+    fetcher, store = make_parts(settings, Site())
+    refresh_once(settings, fetcher, store, FIXTURE_NOW)
+    html = (settings.output_dir / "index.html").read_text(encoding="utf-8")
+    assert "LZ3RBS в QRZ" in html and 'href="https://bfra.bg/"' in html
+
+
+def test_two_extras_for_one_two_window_wa7bnm_contest_join_their_notes(tmp_path: Path) -> None:
+    first, second = (datetime(2026, 12, 4, 20, tzinfo=UTC), datetime(2026, 12, 5, 20, tzinfo=UTC))
+    twin = Contest("700", "Twin Cup", tuple(Window(start, start + timedelta(hours=2)) for start in (first, second)))
+    text = extra_entry("Twin Cup", f"{first:%Y-%m-%dT%H:%M}", notes="First note") + extra_entry(
+        "twin cup", f"{second:%Y-%m-%dT%H:%M}", notes="Second note"
+    )
+    extra_file = tmp_path / "extra.yaml"
+    extra_file.write_text(text, encoding="utf-8")
+    settings = replace(make_settings(tmp_path), extra_path=extra_file)
+    merged, loaded, warnings = _merge_extras([twin], settings, FIXTURE_NOW)
+    assert loaded == 2 and warnings == []
+    assert [c.id for c in merged] == ["700"]
+    assert merged[0].notes == "First note\nSecond note"

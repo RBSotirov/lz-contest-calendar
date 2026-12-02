@@ -10,7 +10,9 @@ the reference deployment; no identity is hard-coded), and publishes:
 
 ## Data sources
 
-All data comes from contestcalendar.com. Nothing else is queried.
+All network data comes from contestcalendar.com. Nothing else is queried. Contests that WA7BNM does
+not list come from a curated local file, `data/extra_contests.yaml` (no network, see "Curated local
+contests").
 
 | Source | URL | Gives |
 |---|---|---|
@@ -18,6 +20,7 @@ All data comes from contestcalendar.com. Nothing else is queried.
 | Contest detail page | `https://www.contestcalendar.com/contestdetails.php?ref=<ID>` | mode, bands, exchange, rules/website URL ("Find rules at"), sponsor |
 | 8-day calendar | `https://www.contestcalendar.com/weeklycont.php` | details for the next ~8 days in one request (name, time, mode, bands, rules link); used to fill details cheaply before falling back to detail pages |
 | RSS | `https://www.contestcalendar.com/calendar.rss` | optional cross-check of the list; not required |
+| Curated extras | `data/extra_contests.yaml` (in the repository and the image) | local contests WA7BNM does not list, e.g. BFRA contests; read on every refresh, never fetched |
 
 Notes on the formats (verify against fixtures, do not trust this blindly):
 
@@ -67,6 +70,33 @@ Two filter stages:
    `Phone` → `SSB`) **and** bands intersect `bands.include` (normalise `40m Only` → `40m`,
    `160-Meter` → `160m`; a bare number means metres; `HF` / `Low Band` expand to their bands).
    `include.always` overrides this stage too.
+
+### Curated local contests (`data/extra_contests.yaml`)
+
+A YAML list, read on every refresh (module `extra.py`); an empty or comment-only file is valid and
+ships that way: **only contests with confirmed future dates, each with the `source_url` that confirms
+the date, never placeholders or past-year entries** (test data lives in
+`tests/fixtures/extra_contests_sample.yaml`).
+
+- Required: `name`, `organizer`, `start`, `end` (ISO 8601 **with** a UTC offset, e.g.
+  `2027-01-30T15:30+02:00`; `end` after `start`; a date, a value without offset or a non-ISO string is
+  rejected), `source_url` (https). Optional: `modes`, `bands` (canonical values only: modes from the
+  known list, bands such as `80m`/`70cm`, no groups like `HF`), `rules_url` (https), `log_deadline`
+  (`48h` or `7d`, counted from the contest end, shown on the card), `notes` (at most 500
+  characters). An unknown key warns but the entry loads. A missing `modes` or `bands` sets
+  `needs_review`; nothing is invented.
+- Validation: a broken entry is skipped with a warning in the log and in the `warnings` list of
+  `status.json`; it never stops the service and the other entries still load. An entry that has
+  already ended is skipped silently; an entry starting more than 400 days ahead is rejected as a
+  likely wrong year. A test checks that the shipped file has no entry that has already ended.
+- Filtering: extras skip stage 2 (mode/band) but go through stage 1: the time window and
+  `exclude.name_patterns`, where `include.always` overrides an exclusion exactly as for WA7BNM
+  contests. They get the tag `LZ` plus any matching `tags.manual` label, and show the organizer.
+- Deduplication: an extra that matches a WA7BNM occurrence (same start instant, name equal ignoring
+  case and punctuation) is dropped and the WA7BNM contest is kept, with the extra's `notes` added. If
+  the WA7BNM twin was filtered out, the extra is kept.
+- Extras have no WA7BNM ID: their ID is `extra-` plus a hash of the normalised name and start, stable
+  across refreshes.
 
 Unknown or unparseable mode/band fields: **include** the contest and mark it `needs_review: true`
 (shown with a small marker on the page) rather than silently dropping it.
@@ -119,6 +149,9 @@ Clicking a card expands it (`<details>`/`<summary>`, so it works without JS) and
   link (`https://calendar.google.com/calendar/render?action=TEMPLATE&text=...&dates=...&details=...`)
   for the visitor's own calendar. This is not the ICS feed.
 - Exchange and sponsor, when the detail page has them.
+- Curated extras additionally show the organizer, the log deadline ("Log due within 48 h of the end")
+  and the notes, and link **"Източник" / "Source"** (`source_url`) instead of the WA7BNM details
+  page. Their Google Calendar link and ICS description use `source_url` too.
 
 The contest name itself is not a link (the whole card toggles), to avoid accidental navigation on
 phones.
@@ -127,7 +160,12 @@ phones.
 
 - Header: title from config, last refresh time, language switch, theme toggle.
 - Visible attribution: "Данни: WA7BNM Contest Calendar" / "Data: WA7BNM Contest Calendar",
-  linking to https://www.contestcalendar.com/.
+  linking to https://www.contestcalendar.com/. It stays as it is and separate from the links below.
+- Optional configured links, in a separate `<nav>` after the attribution (nothing is hard-coded and
+  nothing is shown when they are not configured): `operator.qrz_url` first, as "<callsign> on QRZ",
+  then `display.links[]` (`url` plus `label: {bg, en}`) in config order. All URLs must be https
+  (anything else is a config error); links open in a new tab with `rel="noopener noreferrer"`. The
+  label for the page language is used, with the `en` label (required) as the fallback.
 - No tracking, no analytics, no cookies, no external fonts or scripts.
 
 ## Other outputs
@@ -137,9 +175,12 @@ Written to `OUTPUT_DIR` (default `/data/public`), atomically (temp file, then re
 - `index.html`, `en/index.html` (see above).
 - `<ICS_TOKEN>/contests.ics`: RFC 5545 calendar, one VEVENT per occurrence, stable `UID`
   (hash of contest ID + start), times in UTC, `SUMMARY` = name (+ mode), `DESCRIPTION` with modes,
-  bands, rules URL and the WA7BNM details URL, `URL` = rules URL.
+  bands, rules URL and the WA7BNM details URL, `URL` = rules URL. For curated extras the
+  description has organizer, log deadline, notes and `Source: <source_url>` instead of the WA7BNM
+  line, and `URL` falls back to `source_url`.
 - `status.json`: last refresh, counts (listed / after cheap filters / details fetched / from cache /
-  included / needs_review), last error if any, and `stale` (the staleness value at write time, see
+  included / needs_review / extra_loaded / extra_included), `warnings` (skipped extras, at most 20),
+  last error if any, and `stale` (the staleness value at write time, see
   `/healthz` below).
 
 ## Runtime
@@ -184,9 +225,13 @@ Written to `OUTPUT_DIR` (default `/data/public`), atomically (temp file, then re
   UIDs, both language pages render with no missing translation keys, the Google Calendar link
   encoding, and the HTTP server refusing path traversal and non-GET methods. Also cover operator
   validation, staleness (`status.json` and `/healthz`), the first-start page and packaging checks.
-- CI is not required yet; `pytest`, `ruff check .` and `ruff format --check .` must pass locally
-  or in the `test` container.
+- CI (`.github/workflows/ci.yml`, on push and pull request, Python 3.12, `permissions: contents:
+  read`, every action pinned to a full commit SHA with a version comment) installs
+  `requirements-dev.txt` with `--require-hashes` and runs `ruff check .`, `ruff format --check .` and
+  `pytest`. The same three must pass locally or in the `test` container.
+- Also cover the curated extras (validation, safety checks, filtering, deduplication, rendering, ICS),
+  the footer links config and rendering, and the workflow and ignore-file checks.
 
 ## Out of scope (v1)
 
-Telegram alerts, contest log deadlines, user accounts, a database, languages other than bg/en.
+Telegram alerts, log deadlines for WA7BNM contests (only curated extras have them), user accounts, a database, languages other than bg/en.

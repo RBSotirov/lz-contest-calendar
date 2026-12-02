@@ -100,7 +100,12 @@ def test_dockerfile_stages() -> None:
                 assert re.search(r"-r requirements[\w-]*\.txt", line), f"{name}: {line}"
 
     base = stages["base"]
-    for copy in ("COPY src/ /app/src/", "COPY templates/ /app/templates/", "COPY i18n/ /app/i18n/"):
+    for copy in (
+        "COPY src/ /app/src/",
+        "COPY templates/ /app/templates/",
+        "COPY i18n/ /app/i18n/",
+        "COPY data/ /app/data/",
+    ):
         assert copy in base
     for line in base:
         if line.startswith("COPY "):
@@ -142,3 +147,63 @@ def test_ruff_is_configured() -> None:
     )
     assert project["optional-dependencies"]["lint"] == ["ruff"]
     assert project["license"] == "MIT"
+
+
+def _ignore_rules(name: str) -> list[str]:
+    lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+
+
+def test_extra_contests_file_is_neither_git_nor_docker_ignored() -> None:
+    assert (ROOT / "data" / "extra_contests.yaml").is_file()
+    for name, anchor in ((".gitignore", "/"), (".dockerignore", "")):
+        rules = _ignore_rules(name)
+        assert f"{anchor}data/*" in rules, name  # a bare "data/" would hide the file for good
+        assert f"!{anchor}data/extra_contests.yaml" in rules, name
+        assert rules.index(f"!{anchor}data/extra_contests.yaml") > rules.index(f"{anchor}data/*"), name
+
+
+def _workflow() -> tuple[str, dict]:
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    return text, yaml.safe_load(text)
+
+
+def test_ci_workflow_triggers_permissions_and_python() -> None:
+    _text, workflow = _workflow()
+    triggers = workflow.get("on", workflow.get(True))  # YAML 1.1 loads the key `on` as True
+    assert sorted(triggers) == ["pull_request", "push"]
+    assert workflow["permissions"] == {"contents": "read"}
+    (job,) = workflow["jobs"].values()
+    setup = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/setup-python@"))
+    assert setup["with"]["python-version"] == "3.12"
+    runs = [step["run"] for step in job["steps"] if "run" in step]
+    assert any("--require-hashes" in run and "-r requirements-dev.txt" in run for run in runs)
+    assert runs[-3:] == ["ruff check .", "ruff format --check .", "python -m pytest"]
+
+
+def test_ci_actions_are_pinned_to_a_commit_with_a_version_comment() -> None:
+    text, _workflow_data = _workflow()
+    uses = [line for line in text.splitlines() if "uses:" in line]
+    assert len(uses) >= 2
+    for line in uses:
+        assert re.search(r"uses: [\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$", line.strip().lstrip("- ")), line
+
+
+def test_readmes_carry_the_same_ci_badge_and_headings() -> None:
+    badge = (
+        "[![CI](https://github.com/RBSotirov/lz-contest-calendar/actions/workflows/ci.yml/badge.svg)]"
+        "(https://github.com/RBSotirov/lz-contest-calendar/actions/workflows/ci.yml)"
+    )
+    texts = [(ROOT / name).read_text(encoding="utf-8") for name in ("README.md", "README.bg.md")]
+    for text in texts:
+        assert badge in text.splitlines()[:6]
+    numbered = [re.findall(r"^## (\d+)\. ", text, re.MULTILINE) for text in texts]
+    assert numbered[0] == numbered[1] == [str(n) for n in range(1, len(numbered[0]) + 1)]
+
+
+def test_readmes_have_identical_code_blocks() -> None:
+    blocks = [
+        re.findall(r"```\n(.*?)```", (ROOT / name).read_text(encoding="utf-8"), re.DOTALL)
+        for name in ("README.md", "README.bg.md")
+    ]
+    assert blocks[0] == blocks[1]

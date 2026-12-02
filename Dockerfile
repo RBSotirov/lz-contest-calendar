@@ -12,7 +12,7 @@ RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin app \
 
 WORKDIR /app
 
-# templates/ and i18n/ sit beside src/, not inside the package: the project is not installed as a
+# templates/, i18n/ and data/ sit beside src/, not inside the package: the project is not installed as a
 # wheel, lzcc is imported from the source tree via PYTHONPATH.
 ENV PYTHONPATH=/app/src \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -29,6 +29,7 @@ RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requireme
 COPY src/ /app/src/
 COPY templates/ /app/templates/
 COPY i18n/ /app/i18n/
+COPY data/ /app/data/
 COPY LICENSE /app/
 
 

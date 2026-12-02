@@ -1,5 +1,7 @@
 **English** | [Български](README.bg.md)
 
+[![CI](https://github.com/RBSotirov/lz-contest-calendar/actions/workflows/ci.yml/badge.svg)](https://github.com/RBSotirov/lz-contest-calendar/actions/workflows/ci.yml)
+
 # lz-contest-calendar
 
 ## 1. What it is and who it is for
@@ -37,6 +39,7 @@ LZ3RBS), so adapt it to yourself:
   sent to contestcalendar.com, so they must identify you, not the reference operator. The contact
   URL must be ASCII (use punycode for an IDN).
 - Adapt the filters, `display.title` and the timezone.
+- Optionally set `operator.qrz_url` and `display.links` for the footer links (https only).
 
 Then start the service:
 
@@ -57,6 +60,7 @@ docker compose up -d --build
 | --- | --- | --- |
 | `operator.callsign` | none, required | Your callsign; sent in the User-Agent |
 | `operator.contact_url` | none, required | A URL where WA7BNM can reach you; sent in the User-Agent |
+| `operator.qrz_url` | | Optional https link shown in the footer as `<callsign> on QRZ` |
 | `refresh_hours` | `6` | Minimum `3` |
 | `window.days_ahead` | `35` | How far ahead contests are listed |
 | `modes.include` | see `config.example.yaml` | Contests are kept when their modes intersect this list (case-insensitive) |
@@ -67,6 +71,8 @@ docker compose up -d --build
 | `tags.manual[].label` | | Label shown on the page for contests matching `match` |
 | `display.timezone` | `Europe/Sofia` | Time zone used for display |
 | `display.title` | | Page title |
+| `display.links[].url` | | Optional footer links, shown in order; https only, opened in a new tab |
+| `display.links[].label.{bg,en}` | | Link text per language; `en` is required and is the fallback when `bg` is missing |
 
 Power class (QRP, low power) is not in the source data, so it is not guessed; use `tags.manual` to
 label contests yourself. For the exact filtering rules see [SPEC.md](SPEC.md).
@@ -89,7 +95,8 @@ label contests yourself. For the exact filtering rules see [SPEC.md](SPEC.md).
   `/en/`.
 - `/<ICS_TOKEN>/contests.ics` private ICS feed.
 - `/status.json` static file with the last refresh time and counts. Its `stale` value is the one
-  written at refresh time, so it can lag behind `/healthz`.
+  written at refresh time, so it can lag behind `/healthz`. It also lists `warnings`, for example a skipped entry of
+  `data/extra_contests.yaml`.
 - `/healthz` answers `200` when fresh and `503` when stale. Stale means the last successful refresh is
   older than 2 × `refresh_hours`. Before any success, the grace period is counted from process start.
   After a restart following a long downtime, `/healthz` is therefore `503` until the first refresh
@@ -168,7 +175,46 @@ Deployment-visible changes in 1.1:
    `docker compose run --rm lzcc-test`, not `docker compose run --rm lzcc pytest`.
 7. Rebuild with `docker compose up -d --build`. Dependency versions are now pinned by the lock files.
 
-## 9. Attribution and terms
+From 1.1 on: no `config.yaml` change is required, `operator.qrz_url` and `display.links` are optional.
+Rebuild the image (`docker compose up -d --build`) so it contains `data/extra_contests.yaml`.
+`status.json` and the `/healthz` body gain `warnings` and `counts.extra_loaded` /
+`counts.extra_included`.
+
+## 9. Contributing a local contest
+
+Contests that WA7BNM does not list (for example BFRA contests) are curated by hand in
+`data/extra_contests.yaml`. To add one, open a pull request:
+
+1. Add an entry to `data/extra_contests.yaml`, for example:
+
+```
+- name: Example Local Contest
+  organizer: Radio Club Example (LZ0XXX)
+  start: "2027-01-30T15:30+02:00"       # ISO 8601 with a UTC offset; LZT is +02:00 winter, +03:00 summer
+  end: "2027-01-30T18:30+02:00"
+  source_url: https://example.org/lz    # required: where the date was confirmed (https)
+  modes: [CW, SSB]                      # optional
+  bands: [80m]                          # optional
+  rules_url: https://example.org/rules  # optional (https)
+  log_deadline: 48h                     # optional: 48h or 7d after the end
+  notes: Free text shown on the card.   # optional
+```
+
+2. Confirmed future dates only, with `source_url` (the page that confirms the date). No placeholders
+   and no past-year entries: an entry that has already ended is skipped, and one more than 400 days
+   ahead is rejected as a likely wrong year. `start` and `end` must carry a UTC offset. Leave
+   `modes` or `bands` out when the source does not give them; the contest is then shown as
+   incomplete.
+3. Run `pytest`, `ruff check .` and `ruff format --check .` (see section 6). Put realistic test
+   data in `tests/fixtures/extra_contests_sample.yaml`, never in `data/`.
+
+Curated contests skip the mode and band filters but respect `window.days_ahead` and
+`exclude.name_patterns`, get the `LZ` tag and show the organizer. If WA7BNM lists the same contest
+(same start time, same name ignoring case and punctuation), the WA7BNM entry is kept and only the
+`notes` are added. A broken entry is skipped with a warning in the log and in `status.json`; it
+never stops the service.
+
+## 10. Attribution and terms
 
 Data comes from the [WA7BNM Contest Calendar](https://www.contestcalendar.com/), used under its
 [Terms of Use](https://contestcalendar.com/terms.php). The public page must stay attributed. The ICS
@@ -176,6 +222,6 @@ feed is for personal use only and must never be linked publicly.
 
 Built with Worca on the homelab.
 
-## 10. License
+## 11. License
 
 MIT, see [LICENSE](LICENSE).
