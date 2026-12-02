@@ -39,9 +39,18 @@ def _event(occ: Occurrence, now: datetime) -> Event:
         lines.append(f"Modes: {', '.join(sorted(contest.modes))}")
     if contest.bands:
         lines.append(f"Bands: {', '.join(sorted(contest.bands))}")
+    if contest.organizer:
+        lines.append(f"Organizer: {contest.organizer}")
     if rules_url:
         lines.append(f"Rules: {rules_url}")
-    lines.append(f"WA7BNM: {DETAILS_URL.format(id=contest.id)}")
+    if contest.log_deadline_hours is not None:
+        lines.append(f"Log deadline: {contest.log_deadline_hours} h after the end")
+    if contest.is_extra:
+        lines.append(f"Source: {contest.source_url}")
+    else:
+        lines.append(f"WA7BNM: {DETAILS_URL.format(id=contest.id)}")
+    if contest.notes:
+        lines.append(f"Notes: {contest.notes}")
 
     event = Event()
     event.add("uid", _uid(contest.id, window.start))
@@ -50,8 +59,9 @@ def _event(occ: Occurrence, now: datetime) -> Event:
     event.add("dtend", _utc(window.end))
     event.add("summary", summary)
     event.add("description", "\n".join(lines))
-    if rules_url:
-        event.add("url", rules_url)
+    url = rules_url or (contest.source_url if contest.is_extra else None)
+    if url:
+        event.add("url", url)
     return event
 
 

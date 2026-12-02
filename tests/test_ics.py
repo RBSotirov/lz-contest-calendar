@@ -124,3 +124,49 @@ def test_name_with_special_characters_round_trips() -> None:
 
 def test_no_token_or_secret_markers() -> None:
     assert b"token" not in build_ics([_occ()], NOW).lower()
+
+
+def _extra_occ(**overrides: object) -> Occurrence:
+    fields: dict = {
+        "id": "extra-0123456789ab",
+        "name": "Local Contest",
+        "windows": (_window(6),),
+        "details": Details(),
+        "modes": frozenset({"CW"}),
+        "bands": frozenset({"80m"}),
+        "organizer": "Radio Club Example",
+        "log_deadline_hours": 48,
+        "source_url": "https://bfra.bg/node/115",
+        "is_extra": True,
+    }
+    fields.update(overrides)
+    return Occurrence(Contest(**fields), _window(6))
+
+
+def test_extra_event_has_source_and_organizer_but_no_wa7bnm_line() -> None:
+    (ev,) = _events(build_ics([_extra_occ(notes="Bring a hat")], NOW))
+    lines = str(ev["DESCRIPTION"]).split("\n")
+    assert "Organizer: Radio Club Example" in lines
+    assert "Log deadline: 48 h after the end" in lines
+    assert "Source: https://bfra.bg/node/115" in lines
+    assert lines[-1] == "Notes: Bring a hat"
+    assert not any("WA7BNM" in line or "contestcalendar" in line for line in lines)
+    assert str(ev["URL"]) == "https://bfra.bg/node/115"
+
+
+def test_extra_url_prefers_rules_and_uid_is_stable() -> None:
+    occ = _extra_occ(details=Details(rules_url="https://example.org/rules"))
+    (first,) = _events(build_ics([occ], NOW))
+    (second,) = _events(build_ics([occ], NOW + timedelta(days=1)))
+    assert str(first["URL"]) == "https://example.org/rules"
+    assert str(first["UID"]) == str(second["UID"])
+
+
+def test_wa7bnm_event_is_unchanged_except_for_merged_notes() -> None:
+    plain = _occ("562")
+    (before,) = _events(build_ics([plain], NOW))
+    lines = str(before["DESCRIPTION"]).split("\n")
+    assert not any(line.startswith(("Organizer:", "Source:", "Notes:", "Log deadline:")) for line in lines)
+    merged = Occurrence(Contest(**{**plain.contest.__dict__, "notes": "From the club"}), plain.window)
+    (after,) = _events(build_ics([merged], NOW))
+    assert str(after["DESCRIPTION"]).split("\n") == [*lines, "Notes: From the club"]

@@ -6,7 +6,7 @@ import pytest
 
 from conftest import FIXTURE_NOW
 from lzcc.parse import Contest, Details, Occurrence, Window
-from lzcc.render import RenderStatus, gcal_link, inline_hashes, render_pages, render_starting_pages
+from lzcc.render import Footer, FooterLink, RenderStatus, gcal_link, inline_hashes, render_pages, render_starting_pages
 
 CFG = {"timezone": "Europe/Sofia", "title": "Контести — LZ3RBS (KN12)"}
 STATUS = RenderStatus(last_refresh=FIXTURE_NOW)
@@ -333,3 +333,109 @@ def test_starting_page_style_matches_csp_hash() -> None:
         for tag in _tags(html):
             assert not re.search(r"\sstyle\s*=", tag), tag
             assert not re.search(r"\son[a-z]+\s*=", tag), tag
+
+
+def extra_occ(**overrides: object) -> Occurrence:
+    start = NOW + timedelta(hours=3)
+    window = Window(start, start + timedelta(hours=3))
+    fields: dict = {
+        "id": "extra-0123456789ab",
+        "name": "Local Contest",
+        "windows": (window,),
+        "details": Details(rules_url="https://example.org/rules"),
+        "modes": frozenset({"CW"}),
+        "bands": frozenset({"80m"}),
+        "tags": ("LZ",),
+        "organizer": "Radio Club <Example>",
+        "notes": "Bring a hat & coffee",
+        "log_deadline_hours": 168,
+        "source_url": "https://bfra.bg/node/115",
+        "is_extra": True,
+    }
+    fields.update(overrides)
+    return Occurrence(Contest(**fields), window)
+
+
+def test_extra_card_shows_organizer_deadline_notes_and_source() -> None:
+    out = pages([extra_occ()])
+    en, bg = out["en/index.html"], out["index.html"]
+    assert "<dt>Organizer</dt><dd>Radio Club &lt;Example&gt;</dd>" in en
+    assert "<dt>Log deadline</dt><dd>within 7 d of the end</dd>" in en
+    assert "<dt>Notes</dt><dd>Bring a hat &amp; coffee</dd>" in en
+    assert 'href="https://bfra.bg/node/115" target="_blank" rel="noopener noreferrer">Source<' in en
+    assert 'href="https://example.org/rules"' in en
+    assert '<span class="tag">LZ</span>' in en
+    assert "contestdetails.php" not in en and "Details on WA7BNM" not in en
+    assert "Организира" in bg and "Източник" in bg and "до 7 дни след края" in bg
+
+
+def test_log_deadline_in_hours_below_three_days() -> None:
+    html = pages([extra_occ(log_deadline_hours=48)])["en/index.html"]
+    assert "within 48 h of the end" in html
+
+
+def test_wa7bnm_card_has_no_extra_rows() -> None:
+    html = pages([occ()])["en/index.html"]
+    for label in ("Organizer", "Log deadline", "Notes", ">Source<"):
+        assert label not in html
+    assert "Details on WA7BNM" in html
+
+
+def test_extra_gcal_link_uses_the_source_url() -> None:
+    details = parse_qs(urlparse(gcal_link(extra_occ())).query)["details"][0]
+    assert details.splitlines()[0] == "https://bfra.bg/node/115"
+    assert "contestcalendar.com" not in details
+
+
+# --- footer links ---------------------------------------------------------------------------
+
+QRZ = ("https://www.qrz.com/db/LZ3RBS", "LZ3RBS")
+LINKS = (
+    FooterLink("https://bfra.bg/", {"bg": "БФРЛ", "en": "BFRA"}),
+    FooterLink("https://vhfcontest.bfra.bg/", {"en": "BFRA <VHF>"}),
+)
+
+
+def footer_pages(footer: Footer | None) -> dict[str, str]:
+    out = render_pages([occ()], CFG, NOW, STATUS, footer)
+    return {k: v.decode("utf-8") for k, v in out.items()}
+
+
+def footer_html(html: str) -> str:
+    return html[html.index("<footer>") : html.index("</footer>")]
+
+
+def test_footer_is_unchanged_without_configured_links() -> None:
+    for footer in (None, Footer()):
+        html = footer_html(footer_pages(footer)["en/index.html"])
+        assert "<nav" not in html
+        assert html.count("<a ") == 1
+
+
+def test_footer_links_in_order_with_labels_and_fallback() -> None:
+    out = footer_pages(Footer(QRZ, LINKS))
+    en, bg = footer_html(out["en/index.html"]), footer_html(out["index.html"])
+    anchors = re.findall(r'<a href="([^"]+)" target="_blank" rel="noopener noreferrer">([^<]+)</a>', en)
+    assert anchors == [
+        ("https://www.qrz.com/db/LZ3RBS", "LZ3RBS on QRZ"),
+        ("https://bfra.bg/", "BFRA"),
+        ("https://vhfcontest.bfra.bg/", "BFRA &lt;VHF&gt;"),
+    ]
+    assert [label for _, label in re.findall(r'<a href="([^"]+)" target="_blank"[^>]*>([^<]+)</a>', bg)] == [
+        "LZ3RBS в QRZ",
+        "БФРЛ",
+        "BFRA &lt;VHF&gt;",  # no bg label: the English one
+    ]
+
+
+def test_footer_attribution_stays_separate_from_the_link_nav() -> None:
+    html = footer_html(footer_pages(Footer(None, LINKS))["en/index.html"])
+    attribution = html.index('<a href="https://www.contestcalendar.com/" rel="noopener noreferrer">')
+    nav = html.index('<nav class="footer-links" aria-label="Useful links">')
+    assert attribution < nav
+    assert "contestcalendar" not in html[nav:]
+
+
+def test_footer_with_only_qrz() -> None:
+    html = footer_html(footer_pages(Footer(QRZ))["en/index.html"])
+    assert "LZ3RBS on QRZ" in html and html.count("<a ") == 2

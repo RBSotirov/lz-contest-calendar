@@ -197,6 +197,7 @@ button.chip[aria-pressed="true"] {
 #empty { padding: 2rem 0; text-align: center; color: var(--muted); }
 
 footer { color: var(--muted); font-size: 0.875rem; border-top: 1px solid var(--soft-border); margin-top: 1rem; }
+.footer-links { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin-top: 0.25rem; }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; transition: none; animation: none; }

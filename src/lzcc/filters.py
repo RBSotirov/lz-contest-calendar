@@ -26,6 +26,9 @@ from datetime import datetime, timedelta
 from .parse import Contest, Details, Listed
 
 KNOWN_MODES = frozenset({"CW", "SSB", "FT8", "FT4", "DIGITAL", "RTTY", "FM", "AM", "PSK", "SSTV"})
+KNOWN_BANDS = frozenset(
+    {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "4m", "2m", "70cm", "23cm"}
+)
 
 _MODE_ALIASES = {
     "DIGI": "DIGITAL",
@@ -73,7 +76,7 @@ def _compile(pattern: str, where: str) -> re.Pattern[str]:
         raise ValueError(f"invalid regex {pattern!r} in {where}: {exc}") from None
 
 
-def _canon_mode(token: str) -> str:
+def canon_mode(token: str) -> str:
     token = token.strip().upper()
     return _MODE_ALIASES.get(token, token)
 
@@ -100,7 +103,7 @@ def build_filter_config(
         bands |= parsed or {raw.strip().lower()}
     return FilterConfig(
         days_ahead=int(days_ahead),
-        modes_include=frozenset(_canon_mode(m) for m in modes_include),
+        modes_include=frozenset(canon_mode(m) for m in modes_include),
         bands_include=frozenset(bands),
         exclude_patterns=tuple(_compile(p, "exclude.name_patterns") for p in exclude_patterns),
         always_patterns=tuple(_compile(p, "include.always") for p in always_patterns),
@@ -115,7 +118,7 @@ def _mode_tokens(raw: str | None) -> frozenset[str]:
     if not raw:
         return frozenset()
     expanded = _FT8_SHORT_RE.sub("FT8 FT4", raw)
-    tokens = (_canon_mode(t.strip("()")) for t in _MODE_SPLIT_RE.split(expanded))
+    tokens = (canon_mode(t.strip("()")) for t in _MODE_SPLIT_RE.split(expanded))
     return frozenset(t for t in tokens if t)
 
 
@@ -173,6 +176,15 @@ def cheap_filter(listed: list[Listed], cfg: FilterConfig, now: datetime) -> list
     return kept
 
 
+def manual_tags(name: str, cfg: FilterConfig) -> tuple[str, ...]:
+    """Labels of the ``tags.manual`` rules matching ``name``, in config order, without repeats."""
+    labels: list[str] = []
+    for rule in cfg.tags:
+        if rule.pattern.search(name) and rule.label not in labels:
+            labels.append(rule.label)
+    return tuple(labels)
+
+
 def detail_filter(listed: Listed, details: Details | None, cfg: FilterConfig) -> Contest | None:
     """Stage 2: ``None`` when the details rule the contest out, else the ``Contest``."""
     mode_tokens = _mode_tokens(details.modes_raw if details else None)
@@ -183,10 +195,6 @@ def detail_filter(listed: Listed, details: Details | None, cfg: FilterConfig) ->
     if not needs_review and not _always(listed.name, cfg):
         if not modes & cfg.modes_include or not bands & cfg.bands_include:
             return None
-    tags: list[str] = []
-    for rule in cfg.tags:
-        if rule.pattern.search(listed.name) and rule.label not in tags:
-            tags.append(rule.label)
     return Contest(
         id=listed.id,
         name=listed.name,
@@ -194,6 +202,6 @@ def detail_filter(listed: Listed, details: Details | None, cfg: FilterConfig) ->
         details=details,
         modes=modes,
         bands=bands,
-        tags=tuple(tags),
+        tags=manual_tags(listed.name, cfg),
         needs_review=needs_review,
     )

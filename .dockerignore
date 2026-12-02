@@ -1,7 +1,8 @@
 .env
 config.yaml
 cache/
-data/
+data/*
+!data/extra_contests.yaml
 public/
 .git
 .worca-cc

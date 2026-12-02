@@ -1,6 +1,7 @@
 .env
 config.yaml
-data/
+/data/*
+!/data/extra_contests.yaml
 cache/
 public/
 __pycache__/

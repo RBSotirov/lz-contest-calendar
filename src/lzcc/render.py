@@ -55,6 +55,22 @@ class RenderStatus:
     last_refresh: datetime | None = None
 
 
+@dataclass(frozen=True)
+class FooterLink:
+    """A configured footer link; ``labels`` maps a language code to its text and always has ``en``."""
+
+    url: str
+    labels: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Footer:
+    """Optional footer links from the config: ``qrz`` is ``(url, callsign)``."""
+
+    qrz: tuple[str, str] | None = None
+    links: tuple[FooterLink, ...] = ()
+
+
 # --- assets and hashes ----------------------------------------------------------------------
 
 
@@ -109,7 +125,7 @@ def details_url(contest_id: str) -> str:
 
 def gcal_link(occ: Occurrence) -> str:
     contest, window = occ.contest, occ.window
-    lines = [details_url(contest.id)]
+    lines = [contest.source_url if contest.is_extra and contest.source_url else details_url(contest.id)]
     rules = safe_url(contest.details.rules_url) if contest.details else None
     if rules:
         lines.append(rules)
@@ -163,6 +179,13 @@ def _fmt_duration(delta: timedelta, t: Any) -> str:
     return " ".join(parts)
 
 
+def _fmt_log_deadline(hours: int | None, t: Any) -> str | None:
+    if hours is None:
+        return None
+    n, unit = (hours // 24, t("badge.d")) if hours >= 72 and hours % 24 == 0 else (hours, t("badge.h"))
+    return t("log_deadline_value").format(n=n, unit=unit)
+
+
 def _badge(start: datetime, end: datetime, now: datetime, t: Any) -> tuple[str, str]:
     if start <= now < end:
         return "live", t("badge.live_now")
@@ -200,7 +223,11 @@ def _card(occ: Occurrence, tz: ZoneInfo, now: datetime, t: Any) -> dict[str, Any
         "utc_full": _fmt_range(start, end, months, full=True),
         "duration": _fmt_duration(end - start, t),
         "rules_url": safe_url(details.rules_url) if details else None,
-        "details_url": details_url(contest.id),
+        "details_url": None if contest.is_extra else details_url(contest.id),
+        "source_url": contest.source_url if contest.is_extra else None,
+        "organizer": contest.organizer,
+        "log_deadline": _fmt_log_deadline(contest.log_deadline_hours, t),
+        "notes": contest.notes,
         "gcal_url": gcal_link(occ),
         "exchange": details.exchange if details else None,
         "sponsor": details.sponsor if details else None,
@@ -238,6 +265,17 @@ def _environment() -> Environment:
     )
 
 
+def _footer_view(footer: Footer, lang: str, t: Any) -> list[dict[str, str]]:
+    """The configured footer links in display order: QRZ first, then ``display.links``."""
+    links: list[dict[str, str]] = []
+    if footer.qrz:
+        url, callsign = footer.qrz
+        links.append({"url": url, "label": t("footer.qrz").format(callsign=callsign)})
+    for link in footer.links:
+        links.append({"url": link.url, "label": link.labels.get(lang) or link.labels["en"]})
+    return links
+
+
 def _render_one(
     lang: str,
     occurrences: Sequence[Occurrence],
@@ -245,6 +283,7 @@ def _render_one(
     tz: ZoneInfo,
     now: datetime,
     status: Any,
+    footer: Footer,
 ) -> bytes:
     strings = _load_i18n(lang)
     t = _translator(strings)
@@ -283,6 +322,7 @@ def _render_one(
             title=title or t("header.title_default"),
             refresh=_last_refresh(status, tz, t),
             days=days,
+            footer=_footer_view(footer, lang, t),
             modes=modes,
             bands=bands,
             i18n_json=Markup(_json_for_script(strings["js"])),
@@ -298,11 +338,13 @@ def render_pages(
     cfg_display: Mapping[str, Any],
     now: datetime,
     status: Any,
+    footer: Footer | None = None,
 ) -> dict[str, bytes]:
     """Render ``index.html`` (bg) and ``en/index.html`` (en); ended occurrences are dropped."""
     tz = ZoneInfo(cfg_display["timezone"])
     title = cfg_display.get("title")
-    return {_PAGE_PATHS[lang]: _render_one(lang, occurrences, title, tz, now, status) for lang in LANGS}
+    footer = footer if footer is not None else Footer()
+    return {_PAGE_PATHS[lang]: _render_one(lang, occurrences, title, tz, now, status, footer) for lang in LANGS}
 
 
 def render_starting_pages() -> dict[str, bytes]:

@@ -19,10 +19,15 @@ modes_label: "Видове работа"
 bands_label: "Обхвати"
 exchange_label: "Обмен"
 sponsor_label: "Организатор"
+organizer_label: "Организира"
+log_deadline_label: "Срок за лога"
+log_deadline_value: "до {n} {unit} след края"
+notes_label: "Бележки"
 links:
   rules: "Правила / сайт"
   wa7bnm_details: "Детайли в WA7BNM"
   gcal: "Добави в Google Calendar"
+  source: "Източник"
 header:
   title_default: "Календар на радиолюбителските състезания"
   last_refresh: "Последно обновяване"
@@ -31,6 +36,8 @@ header:
 footer:
   attribution: "Данни: WA7BNM Contest Calendar"
   attribution_url: "https://www.contestcalendar.com/"
+  qrz: "{callsign} в QRZ"
+  links_label: "Полезни връзки"
 starting:
   title: "Първото обновяване е в ход"
   message: "Календарът се подготвя. Опитайте отново след минута."

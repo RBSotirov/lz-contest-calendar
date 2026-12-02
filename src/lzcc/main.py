@@ -26,7 +26,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -37,8 +37,9 @@ import httpx
 import yaml
 
 from lzcc.details import DetailStore, RateLimiter, Source
+from lzcc.extra import DEFAULT_PATH, load_extra_contests, name_key
 from lzcc.fetch import Fetcher, FetchError, atomic_write, build_user_agent
-from lzcc.filters import FilterConfig, build_filter_config, cheap_filter, detail_filter
+from lzcc.filters import FilterConfig, build_filter_config, cheap_filter, detail_filter, manual_tags
 from lzcc.ics import build_ics
 from lzcc.parse import (
     Contest,
@@ -46,11 +47,12 @@ from lzcc.parse import (
     Listed,
     Occurrence,
     ParseStats,
+    https_url,
     join_weekly,
     parse_fivewk,
     parse_weekly_entries,
 )
-from lzcc.render import RenderStatus, render_pages
+from lzcc.render import Footer, FooterLink, RenderStatus, render_pages
 from lzcc.server import is_stale, make_server
 
 log = logging.getLogger("lzcc")
@@ -70,6 +72,8 @@ ICS_FILE = "contests.ics"
 DEFAULT_MODES = ("CW", "FT8", "FT4", "DIGITAL", "RTTY")
 DEFAULT_BANDS = ("160m", "80m", "40m", "20m", "15m", "10m", "6m", "2m")
 DEFAULT_TIMEZONE = "Europe/Sofia"
+EXTRA_TAG = "LZ"
+MAX_STATUS_WARNINGS = 20
 
 
 class ConfigError(Exception):
@@ -86,6 +90,8 @@ class Settings:
     refresh_hours: float
     filters: FilterConfig
     display: Mapping[str, Any]
+    footer: Footer = Footer()
+    extra_path: Path = DEFAULT_PATH
 
 
 @dataclass(frozen=True)
@@ -96,6 +102,7 @@ class Status:
     counts: Mapping[str, int] = field(default_factory=dict)
     sources: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     last_error: str | None = None
+    warnings: list[str] = field(default_factory=list)
 
     def to_json(self) -> bytes:
         payload = {
@@ -105,6 +112,7 @@ class Status:
             "counts": dict(self.counts),
             "sources": {url: dict(info) for url, info in self.sources.items()},
             "last_error": self.last_error,
+            "warnings": list(self.warnings),
         }
         return json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
 
@@ -181,6 +189,45 @@ def _operator(config: Mapping[str, Any]) -> tuple[str, str]:
     return callsign, contact_url
 
 
+def _https_value(value: Any, where: str) -> str:
+    cleaned = https_url(value) if isinstance(value, str) else None
+    if cleaned is None:
+        raise ConfigError(f"config: {where} must be a https:// URL with a host and no spaces")
+    return cleaned
+
+
+def _footer_label(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"config: {where} must be a non-empty string")
+    return value.strip()
+
+
+def _footer(config: Mapping[str, Any], display: Mapping[str, Any], callsign: str) -> Footer:
+    """The optional QRZ link (`operator.qrz_url`) and `display.links`; everything must be https."""
+    qrz_url = _section(config, "operator").get("qrz_url")
+    qrz = (_https_value(qrz_url, "operator.qrz_url"), callsign) if qrz_url is not None else None
+    raw_links = display.get("links")
+    if raw_links is None:
+        return Footer(qrz=qrz)
+    if not isinstance(raw_links, list) or not all(isinstance(link, Mapping) for link in raw_links):
+        raise ConfigError("config: display.links must be a list of mappings")
+    links: list[FooterLink] = []
+    for index, raw in enumerate(raw_links):
+        where = f"display.links[{index}]"
+        url = _https_value(raw.get("url"), f"{where}.url")
+        label = raw.get("label")
+        if not isinstance(label, Mapping):
+            raise ConfigError(f"config: {where}.label must be a mapping with an 'en' text and optionally 'bg'")
+        if "en" not in label:
+            raise ConfigError(f"config: {where}.label.en is required (it is the fallback for every language)")
+        labels = {lang: _footer_label(label[lang], f"{where}.label.{lang}") for lang in ("bg", "en") if lang in label}
+        ignored = sorted(str(k) for k in label if k not in ("bg", "en"))
+        if ignored:
+            log.warning("config: %s.label has no UI language %s; ignored", where, ", ".join(ignored))
+        links.append(FooterLink(url, labels))
+    return Footer(qrz=qrz, links=tuple(links))
+
+
 def load_settings(env: Mapping[str, str], config_path: Path) -> Settings:
     """Build `Settings` from the environment and the YAML file at `config_path`."""
     token = env.get("ICS_TOKEN", "")
@@ -234,6 +281,9 @@ def load_settings(env: Mapping[str, str], config_path: Path) -> Settings:
     except (ZoneInfoNotFoundError, ValueError):
         raise ConfigError(f"config: unknown display.timezone {display['timezone']!r}") from None
 
+    footer = _footer(config, display, callsign)
+    display.pop("links", None)  # the footer is the single source of truth for the links
+
     return Settings(
         ics_token=token,
         output_dir=Path(env.get("OUTPUT_DIR", "/data/public")),
@@ -243,6 +293,7 @@ def load_settings(env: Mapping[str, str], config_path: Path) -> Settings:
         refresh_hours=refresh_hours,
         filters=filters,
         display=display,
+        footer=footer,
     )
 
 
@@ -269,6 +320,7 @@ def read_status(output_dir: Path) -> Status:
             counts=data.get("counts") or {},
             sources=data.get("sources") or {},
             last_error=data.get("last_error"),
+            warnings=[w for w in data.get("warnings") or [] if isinstance(w, str)],
         )
     except (OSError, ValueError, AttributeError):
         return Status()
@@ -319,6 +371,32 @@ def _resolve_details(
     return contests, counts
 
 
+def _merge_extras(contests: list[Contest], settings: Settings, now: datetime) -> tuple[list[Contest], int, list[str]]:
+    """Add the curated extras to the WA7BNM contests.
+
+    Returns the merged list, the number of extras loaded (before any filtering) and the warnings.
+    Extras respect the time window and `exclude.name_patterns` (stage 1) but skip the mode/band
+    stage. An extra that matches a WA7BNM occurrence (same start, name equal ignoring case and
+    punctuation) is dropped and only contributes its notes to the WA7BNM contest.
+    """
+    loaded = load_extra_contests(settings.extra_path, now)
+    cfg = settings.filters
+    by_id = {c.id: c for c in loaded.contests}
+    listed = [Listed(c.id, c.name, c.windows) for c in loaded.contests]
+    merged = list(contests)
+    twins = {(name_key(c.name), w.start): i for i, c in enumerate(merged) for w in c.windows}
+    for item in cheap_filter(listed, cfg, now):
+        extra = replace(by_id[item.id], windows=item.windows)
+        twin = next((twins[key] for w in extra.windows if (key := (name_key(extra.name), w.start)) in twins), None)
+        if twin is None:
+            tags = tuple(dict.fromkeys((EXTRA_TAG, *manual_tags(extra.name, cfg))))
+            merged.append(replace(extra, tags=tags))
+        elif extra.notes:
+            notes = "\n".join(filter(None, (merged[twin].notes, extra.notes)))
+            merged[twin] = replace(merged[twin], notes=notes)
+    return merged, len(loaded.contests), loaded.warnings[:MAX_STATUS_WARNINGS]
+
+
 def _remove_stale_feeds(output_dir: Path, token: str) -> None:
     """Delete top-level directories holding only `contests.ics` (feeds of a rotated token).
 
@@ -346,7 +424,7 @@ def _write_outputs(settings: Settings, occurrences: list[Occurrence], now: datet
     feed_dir = out / settings.ics_token
     feed_dir.mkdir(parents=True, exist_ok=True)
     atomic_write(feed_dir / ICS_FILE, build_ics(occurrences, now))
-    pages = render_pages(occurrences, settings.display, now, RenderStatus(last_refresh=now))
+    pages = render_pages(occurrences, settings.display, now, RenderStatus(last_refresh=now), settings.footer)
     for relative, body in pages.items():
         target = out / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -394,6 +472,7 @@ def refresh_once(
         weekly = join_weekly(listed, entries)
         kept = cheap_filter(listed, settings.filters, now)
         contests, counts = _resolve_details(kept, weekly, settings, store, stop)
+        contests, extra_loaded, warnings = _merge_extras(contests, settings, now)
         occurrences = sorted(
             (Occurrence(c, w) for c in contests for w in c.windows),
             key=lambda o: (o.window.start, o.contest.id),
@@ -412,9 +491,12 @@ def refresh_once(
                 "included": len(contests),
                 "needs_review": sum(c.needs_review for c in contests),
                 "parse_warnings": stats.warnings,
+                "extra_loaded": extra_loaded,
+                "extra_included": sum(c.is_extra for c in contests),
             },
             sources=sources,
             last_error="; ".join(errors) or None,
+            warnings=warnings,
         )
         _write_outputs(settings, occurrences, now, status)
         return status
@@ -433,6 +515,7 @@ def refresh_once(
             counts=previous.counts,
             sources=sources or previous.sources,
             last_error=message,
+            warnings=previous.warnings,
         )
         try:
             atomic_write(settings.output_dir / STATUS_FILE, failed.to_json())

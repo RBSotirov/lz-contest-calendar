@@ -70,6 +70,13 @@ class Contest:
     bands: frozenset[str] = frozenset()
     tags: tuple[str, ...] = ()
     needs_review: bool = False
+    # Only curated extra contests (``extra.py``) fill the fields below; ``notes`` can also be merged
+    # into a WA7BNM contest that an extra entry duplicates.
+    organizer: str | None = None
+    notes: str | None = None
+    log_deadline_hours: int | None = None
+    source_url: str | None = None
+    is_extra: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,6 +120,12 @@ def safe_url(u: str | None) -> str | None:
     if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
         return None
     return u
+
+
+def https_url(u: str | None) -> str | None:
+    """Like ``safe_url`` but ``https`` only: for links that come from our own config and data files."""
+    cleaned = safe_url(u)
+    return cleaned if cleaned and urlparse(cleaned).scheme.lower() == "https" else None
 
 
 # --- time windows -----------------------------------------------------------------------------

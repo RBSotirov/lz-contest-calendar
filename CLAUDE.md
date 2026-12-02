@@ -17,6 +17,7 @@
   src/lzcc/
     fetch.py      # HTTP client, User-Agent from config, ETag/If-Modified-Since, raw response cache
     details.py    # contest detail pages: 7-day cache per ID, rate limit, request cap
+    extra.py      # curated local contests from data/extra_contests.yaml: validation, safety checks
     parse.py      # 5-week, 8-day and detail page parsers, time windows
     filters.py    # both filter stages, normalisation, include.always, manual tags
     ics.py        # private ICS feed
@@ -26,9 +27,14 @@
   templates/      # Jinja2 templates (no UI text hard-coded here)
   i18n/bg.yaml    # all UI strings, Bulgarian
   i18n/en.yaml    # all UI strings, English (same keys as bg.yaml)
+  data/extra_contests.yaml  # curated local contests, ships comment-only
   tests/          # pytest + tests/fixtures/
   ```
 
+- `data/extra_contests.yaml` ships empty (comments only): confirmed future dates only, always with
+  `source_url`; no placeholders or past-year entries. Test data goes to `tests/fixtures/`.
+- CI (`.github/workflows/ci.yml`): every `uses:` is pinned to a full commit SHA with a `# vX.Y.Z`
+  comment, resolved from the real upstream tag; never guess a SHA.
 - UI text: every string the visitor sees comes from `i18n/*.yaml`; both files must have the same
   keys (a test checks it).
 - `README.md` and `README.bg.md` are kept in sync: same sections, commands, config keys and code

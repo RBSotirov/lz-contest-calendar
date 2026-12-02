@@ -9,6 +9,7 @@ from lzcc.parse import (
     ParseStats,
     WeeklyEntry,
     Window,
+    https_url,
     join_weekly,
     parse_details,
     parse_fivewk,
@@ -318,3 +319,22 @@ def test_safe_url_rejects(url: str | None) -> None:
 @pytest.mark.parametrize("url", ["https://example.com/rules", "http://www.arrl.org/160-meter"])
 def test_safe_url_accepts(url: str) -> None:
     assert safe_url(url) == url
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://bfra.bg/", "https://bfra.bg/"),
+        ("  https://bfra.bg/x?a=1  ", "https://bfra.bg/x?a=1"),
+        ("HTTPS://bfra.bg/", "HTTPS://bfra.bg/"),
+        ("http://bfra.bg/", None),
+        ("javascript:alert(1)", None),
+        ("https://", None),
+        ("https://bfra.bg/a b", None),
+        ("mailto:a@b.bg", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_https_url_accepts_only_https(url: str | None, expected: str | None) -> None:
+    assert https_url(url) == expected

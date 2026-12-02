@@ -50,12 +50,16 @@
           <dt>{{ t('local') }}</dt><dd>{{ c.local_full }}</dd>
           <dt>{{ t('utc') }}</dt><dd>{{ c.utc_full }}</dd>
           <dt>{{ t('duration') }}</dt><dd>{{ c.duration }}</dd>
+          {% if c.organizer %}<dt>{{ t('organizer_label') }}</dt><dd>{{ c.organizer }}</dd>{% endif %}
           {% if c.exchange %}<dt>{{ t('exchange_label') }}</dt><dd>{{ c.exchange }}</dd>{% endif %}
           {% if c.sponsor %}<dt>{{ t('sponsor_label') }}</dt><dd>{{ c.sponsor }}</dd>{% endif %}
+          {% if c.log_deadline %}<dt>{{ t('log_deadline_label') }}</dt><dd>{{ c.log_deadline }}</dd>{% endif %}
+          {% if c.notes %}<dt>{{ t('notes_label') }}</dt><dd>{{ c.notes }}</dd>{% endif %}
         </dl>
         <div class="links">
           {% if c.rules_url %}<a href="{{ c.rules_url }}" target="_blank" rel="noopener noreferrer">{{ t('links.rules') }}</a>{% endif %}
-          <a href="{{ c.details_url }}" target="_blank" rel="noopener noreferrer">{{ t('links.wa7bnm_details') }}</a>
+          {% if c.details_url %}<a href="{{ c.details_url }}" target="_blank" rel="noopener noreferrer">{{ t('links.wa7bnm_details') }}</a>{% endif %}
+          {% if c.source_url %}<a href="{{ c.source_url }}" target="_blank" rel="noopener noreferrer">{{ t('links.source') }}</a>{% endif %}
           <a href="{{ c.gcal_url }}" target="_blank" rel="noopener noreferrer">{{ t('links.gcal') }}</a>
         </div>
       </details>
@@ -67,6 +71,7 @@
 </main>
 <footer>
   <a href="{{ t('footer.attribution_url') }}" rel="noopener noreferrer">{{ t('footer.attribution') }}</a>
+  {% if footer %}<nav class="footer-links" aria-label="{{ t('footer.links_label') }}">{% for link in footer %}<a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">{{ link.label }}</a>{% endfor %}</nav>{% endif %}
 </footer>
 <script type="application/json" id="i18n">{{ i18n_json }}</script>
 <script>{{ script }}</script>

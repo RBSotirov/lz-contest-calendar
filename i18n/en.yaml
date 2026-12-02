@@ -19,10 +19,15 @@ modes_label: "Modes"
 bands_label: "Bands"
 exchange_label: "Exchange"
 sponsor_label: "Sponsor"
+organizer_label: "Organizer"
+log_deadline_label: "Log deadline"
+log_deadline_value: "within {n} {unit} of the end"
+notes_label: "Notes"
 links:
   rules: "Rules / website"
   wa7bnm_details: "Details on WA7BNM"
   gcal: "Add to Google Calendar"
+  source: "Source"
 header:
   title_default: "Amateur radio contest calendar"
   last_refresh: "Last refresh"
@@ -31,6 +36,8 @@ header:
 footer:
   attribution: "Data: WA7BNM Contest Calendar"
   attribution_url: "https://www.contestcalendar.com/"
+  qrz: "{callsign} on QRZ"
+  links_label: "Useful links"
 starting:
   title: "First refresh in progress"
   message: "The calendar is being prepared. Please try again in a minute."
