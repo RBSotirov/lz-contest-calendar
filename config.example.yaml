@@ -4,7 +4,7 @@
 operator:
   callsign: LZ3RBS        # replace with your own; sent in the User-Agent to contestcalendar.com
   contact_url: https://lz3rbs.com  # replace with your own; sent in the User-Agent to contestcalendar.com
-  qrz_url: https://www.qrz.com/db/LZ3RBS  # optional; shown in the footer as "<callsign> on QRZ"; https only
+  qrz_url: https://www.qrz.com/db/LZ3RBS  # optional; shown in the header as "<callsign> on QRZ"; https only
 
 refresh_hours: 6          # minimum 3 (be polite to WA7BNM)
 
@@ -40,8 +40,11 @@ tags:
 display:
   timezone: Europe/Sofia
   title: "Контести — LZ3RBS (KN12)"
-  links:                  # optional footer links, shown in this order; https only, open in a new tab
+  links:                  # optional header links, shown in this order; https only, open in a new tab
     - url: https://bfra.bg/
       label: { bg: "БФРЛ", en: "BFRA" }   # a missing bg label falls back to en
     - url: https://vhfcontest.bfra.bg/
       label: { bg: "БФРЛ УКВ контести", en: "BFRA VHF contests" }
+  intro:                  # optional short text under the title; plain text only, bg falls back to en
+    en: "A calendar of ham radio contests for the next 5 weeks. For all radio amateurs who take part in contests or simply want to know what's on the air. For each contest: start and end times (local and UTC), modes, bands and a link to the rules, plus one-click adding to your calendar. Data comes from the WA7BNM Contest Calendar and is updated automatically, plus local BFRA and club contests."
+    bg: "Календар на радиолюбителските контести за следващите 5 седмици. За всички радиолюбители, които участват в контести или просто искат да знаят какво има в ефира. За всеки контест: кога започва и свършва (местно време и UTC), видове работа, обхвати и линк към правилата, с възможност да го добавиш в календара си. Данните идват от WA7BNM Contest Calendar и се обновяват автоматично, плюс местни контести на БФРЛ и клубовете."

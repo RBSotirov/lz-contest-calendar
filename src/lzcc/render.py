@@ -6,7 +6,7 @@ data is scraped and therefore only ever reaches the page through Jinja2 autoesca
 
 Inputs
 - ``cfg_display``: mapping with ``timezone`` (IANA name, e.g. ``Europe/Sofia``) and optionally ``title``
-  (falls back to ``header.title_default``).
+  (falls back to ``header.title_default``) and ``intro`` (``{lang: text}``, plain text; ``en`` is the fallback).
 - ``status``: a ``RenderStatus`` (or any mapping / object with a ``last_refresh`` attribute or key holding
   an aware ``datetime`` or an ISO-8601 string; ``None`` hides the header's refresh time).
 
@@ -46,8 +46,32 @@ LANGS = ("bg", "en")
 _PAGE_PATHS = {"bg": "index.html", "en": "en/index.html"}
 _LANG_HREFS = {"bg": "/", "en": "/en/"}
 _DETAILS_URL = "https://www.contestcalendar.com/contestdetails.php?ref="
-_MODE_ORDER = ("CW", "SSB", "DIGITAL", "RTTY")
+_MODE_ORDER = ("CW", "SSB", "FM", "AM", "FT8", "FT4", "DIGITAL", "PSK", "RTTY", "SSTV")
+# Colour group of every known mode; the digital modes share one colour.
+MODE_GROUPS: dict[str, str] = {
+    "CW": "cw",
+    "SSB": "ssb",
+    "FM": "fm",
+    "AM": "am",
+    "FT8": "digital",
+    "FT4": "digital",
+    "DIGITAL": "digital",
+    "PSK": "digital",
+    "RTTY": "rtty",
+    "SSTV": "sstv",
+}
+# Legend rows: (colour group, i18n key of its label).
+LEGEND = (
+    ("cw", "legend.cw"),
+    ("ssb", "legend.ssb"),
+    ("am", "legend.am"),
+    ("fm", "legend.fm"),
+    ("digital", "legend.digital"),
+    ("rtty", "legend.rtty"),
+    ("sstv", "legend.sstv"),
+)
 _BAND_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(cm|m)", re.IGNORECASE)
+_SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?…])\s+")
 
 
 @dataclass(frozen=True)
@@ -199,36 +223,78 @@ def _badge(start: datetime, end: datetime, now: datetime, t: Any) -> tuple[str, 
     return "soon", t("badge.starts_in").format(n=n, unit=unit)
 
 
-def _card(occ: Occurrence, tz: ZoneInfo, now: datetime, t: Any) -> dict[str, Any]:
-    contest, window = occ.contest, occ.window
+def _slot(occ: Occurrence, tz: ZoneInfo, t: Any) -> dict[str, Any]:
     months = t("months")
-    start = window.start.astimezone(UTC)
-    end = window.end.astimezone(UTC)
+    start = occ.window.start.astimezone(UTC)
+    end = occ.window.end.astimezone(UTC)
     local_start, local_end = start.astimezone(tz), end.astimezone(tz)
-    state, badge_text = _badge(start, end, now, t)
+    return {
+        "start": int(start.timestamp()),
+        "end": int(end.timestamp()),
+        "local_clock": _fmt_clock(local_start),
+        "utc_clock": _fmt_clock(start),
+        "local_short": _fmt_range(local_start, local_end, months, full=False),
+        "utc_short": _fmt_range(start, end, months, full=False),
+        "local_full": _fmt_range(local_start, local_end, months, full=True),
+        "utc_full": _fmt_range(start, end, months, full=True),
+        "gcal_url": gcal_link(occ),
+    }
+
+
+def _group_sessions(live: Sequence[Occurrence], tz: ZoneInfo, now: datetime) -> list[list[Occurrence]]:
+    """Sessions of one contest on one display-tz day (``max(start, now)``) as one group, in card order."""
+    groups: dict[tuple[str, Any], list[Occurrence]] = {}
+    for occ in sorted(live, key=lambda o: o.window.start):
+        day = max(occ.window.start, now).astimezone(tz).date()
+        groups.setdefault((occ.contest.id, day), []).append(occ)
+    return sorted(
+        groups.values(),
+        key=lambda g: (max(g[0].window.start, now), g[0].window.start, g[0].contest.name, g[0].contest.id),
+    )
+
+
+def _badge_for_slots(slots: Sequence[Mapping[str, Any]], now: datetime, t: Any) -> tuple[str, str]:
+    """Live while any slot runs, otherwise the countdown to the earliest slot still to start."""
+    stamp = now.timestamp()
+    for slot in slots:
+        if slot["start"] <= stamp < slot["end"]:
+            return _badge(now, now + timedelta(seconds=1), now, t)
+    upcoming = next((s for s in slots if s["start"] > stamp), slots[0])
+    return _badge(datetime.fromtimestamp(upcoming["start"], UTC), datetime.fromtimestamp(upcoming["end"], UTC), now, t)
+
+
+def _card(group: Sequence[Occurrence], tz: ZoneInfo, now: datetime, t: Any) -> dict[str, Any]:
+    contest = group[0].contest
+    slots = [_slot(occ, tz, t) for occ in group]
+    state, badge_text = _badge_for_slots(slots, now, t)
+    durations = {s["end"] - s["start"] for s in slots}
+    if len(slots) > 1:
+        times_local = ", ".join(s["local_clock"] for s in slots)
+        times_utc = ", ".join(s["utc_clock"] for s in slots)
+    else:
+        times_local, times_utc = slots[0]["local_short"], slots[0]["utc_short"]
     details = contest.details
     return {
         "name": contest.name,
-        "start": int(start.timestamp()),
-        "end": int(end.timestamp()),
+        "contest_id": contest.id,
+        "start": slots[0]["start"],
+        "end": slots[-1]["end"],
         "modes": sorted(contest.modes, key=_mode_key),
         "bands": sorted(contest.bands, key=_band_key),
         "tags": list(contest.tags),
         "needs_review": contest.needs_review,
         "badge_state": state,
         "badge_text": badge_text,
-        "local_short": _fmt_range(local_start, local_end, months, full=False),
-        "utc_short": _fmt_range(start, end, months, full=False),
-        "local_full": _fmt_range(local_start, local_end, months, full=True),
-        "utc_full": _fmt_range(start, end, months, full=True),
-        "duration": _fmt_duration(end - start, t),
+        "slots": slots,
+        "times_local": times_local,
+        "times_utc": times_utc,
+        "duration": _fmt_duration(timedelta(seconds=durations.pop()), t) if len(durations) == 1 else None,
         "rules_url": safe_url(details.rules_url) if details else None,
         "details_url": None if contest.is_extra else details_url(contest.id),
         "source_url": contest.source_url if contest.is_extra else None,
         "organizer": contest.organizer,
         "log_deadline": _fmt_log_deadline(contest.log_deadline_hours, t),
         "notes": contest.notes,
-        "gcal_url": gcal_link(occ),
         "exchange": details.exchange if details else None,
         "sponsor": details.sponsor if details else None,
     }
@@ -265,12 +331,27 @@ def _environment() -> Environment:
     )
 
 
-def _footer_view(footer: Footer, lang: str, t: Any) -> list[dict[str, str]]:
-    """The configured footer links in display order: QRZ first, then ``display.links``."""
-    links: list[dict[str, str]] = []
+def _intro_view(text: str) -> dict[str, str | None]:
+    """The intro as ``full`` plus its first sentence and the ``rest`` (``None`` without a sentence break)."""
+    parts = _SENTENCE_BREAK_RE.split(text, maxsplit=1)
+    return {"full": text, "first": parts[0], "rest": parts[1] if len(parts) > 1 else None}
+
+
+def _intro_for(cfg_display: Mapping[str, Any], lang: str) -> dict[str, str | None] | None:
+    """The configured intro for ``lang`` (English when that language has none), or ``None`` without one."""
+    raw = cfg_display.get("intro")
+    if not isinstance(raw, Mapping):
+        return None
+    text = raw.get(lang) or raw.get("en")
+    return _intro_view(str(text)) if text else None
+
+
+def _header_links(footer: Footer, lang: str, t: Any) -> list[dict[str, str]]:
+    """The header links in display order: WA7BNM, QRZ, then ``display.links``."""
+    links: list[dict[str, str]] = [{"url": t("footer.attribution_url"), "label": t("header.wa7bnm_link")}]
     if footer.qrz:
         url, callsign = footer.qrz
-        links.append({"url": url, "label": t("footer.qrz").format(callsign=callsign)})
+        links.append({"url": url, "label": t("header.qrz").format(callsign=callsign)})
     for link in footer.links:
         links.append({"url": link.url, "label": link.labels.get(lang) or link.labels["en"]})
     return links
@@ -279,7 +360,7 @@ def _footer_view(footer: Footer, lang: str, t: Any) -> list[dict[str, str]]:
 def _render_one(
     lang: str,
     occurrences: Sequence[Occurrence],
-    title: str | None,
+    cfg_display: Mapping[str, Any],
     tz: ZoneInfo,
     now: datetime,
     status: Any,
@@ -290,13 +371,12 @@ def _render_one(
     today = now.astimezone(tz).date()
 
     live = [o for o in occurrences if o.window.end > now]
-    live.sort(key=lambda o: (max(o.window.start, now), o.window.start, o.contest.name))
     days: list[dict[str, Any]] = []
-    for occ in live:
-        day = max(occ.window.start, now).astimezone(tz).date()
+    for group in _group_sessions(live, tz, now):
+        day = max(group[0].window.start, now).astimezone(tz).date()
         if not days or days[-1]["date"] != day.isoformat():
             days.append({"date": day.isoformat(), "title": _day_title(day, today, t), "cards": []})
-        days[-1]["cards"].append(_card(occ, tz, now, t))
+        days[-1]["cards"].append(_card(group, tz, now, t))
 
     all_cards = [c for d in days for c in d["cards"]]
     modes = sorted({m for c in all_cards for m in c["modes"]}, key=_mode_key)
@@ -318,12 +398,16 @@ def _render_one(
         .render(
             t=t,
             lang=lang,
+            tz_name=tz.key,
             langs=langs,
-            title=title or t("header.title_default"),
+            title=cfg_display.get("title") or t("header.title_default"),
+            intro=_intro_for(cfg_display, lang),
             refresh=_last_refresh(status, tz, t),
             days=days,
-            footer=_footer_view(footer, lang, t),
+            header_links=_header_links(footer, lang, t),
             modes=modes,
+            mode_groups=MODE_GROUPS,
+            legend=LEGEND,
             bands=bands,
             i18n_json=Markup(_json_for_script(strings["js"])),
             script=Markup(_asset_bytes("app.js").decode("utf-8")),
@@ -342,9 +426,8 @@ def render_pages(
 ) -> dict[str, bytes]:
     """Render ``index.html`` (bg) and ``en/index.html`` (en); ended occurrences are dropped."""
     tz = ZoneInfo(cfg_display["timezone"])
-    title = cfg_display.get("title")
     footer = footer if footer is not None else Footer()
-    return {_PAGE_PATHS[lang]: _render_one(lang, occurrences, title, tz, now, status, footer) for lang in LANGS}
+    return {_PAGE_PATHS[lang]: _render_one(lang, occurrences, cfg_display, tz, now, status, footer) for lang in LANGS}
 
 
 def render_starting_pages() -> dict[str, bytes]:

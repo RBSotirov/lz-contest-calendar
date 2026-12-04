@@ -39,7 +39,8 @@ LZ3RBS), so adapt it to yourself:
   sent to contestcalendar.com, so they must identify you, not the reference operator. The contact
   URL must be ASCII (use punycode for an IDN).
 - Adapt the filters, `display.title` and the timezone.
-- Optionally set `operator.qrz_url` and `display.links` for the footer links (https only).
+- Optionally set `operator.qrz_url` and `display.links` for the header links (https only), and
+  `display.intro` for a short text under the title.
 
 Then start the service:
 
@@ -60,7 +61,7 @@ docker compose up -d --build
 | --- | --- | --- |
 | `operator.callsign` | none, required | Your callsign; sent in the User-Agent |
 | `operator.contact_url` | none, required | A URL where WA7BNM can reach you; sent in the User-Agent |
-| `operator.qrz_url` | | Optional https link shown in the footer as `<callsign> on QRZ` |
+| `operator.qrz_url` | | Optional https link shown in the header links as `<callsign> on QRZ` |
 | `refresh_hours` | `6` | Minimum `3` |
 | `window.days_ahead` | `35` | How far ahead contests are listed |
 | `modes.include` | see `config.example.yaml` | Contests are kept when their modes intersect this list (case-insensitive) |
@@ -69,10 +70,21 @@ docker compose up -d --build
 | `include.always` | | Regexes; matching contests bypass the exclusions and the mode/band filters (not the time window) |
 | `tags.manual[].match` | | Regex on the contest name |
 | `tags.manual[].label` | | Label shown on the page for contests matching `match` |
-| `display.timezone` | `Europe/Sofia` | Time zone used for display |
+| `display.timezone` | `Europe/Sofia` | The site's time zone; visitors see their own time zone by default and can switch to this one |
 | `display.title` | | Page title |
-| `display.links[].url` | | Optional footer links, shown in order; https only, opened in a new tab |
+| `display.intro.en` | | Optional short plain text under the title; required when `display.intro` is set and the fallback when `bg` is missing |
+| `display.intro.bg` | | Optional Bulgarian intro text; on narrow screens only the first sentence is shown |
+| `display.links[].url` | | Optional header links, shown in order after WA7BNM and QRZ; https only, opened in a new tab |
 | `display.links[].label.{bg,en}` | | Link text per language; `en` is required and is the fallback when `bg` is missing |
+
+The optional intro looks like this (the `en` text is required, `bg` falls back to it):
+
+```
+display:
+  intro:                  # optional short text under the title; plain text only, bg falls back to en
+    en: "A calendar of ham radio contests for the next 5 weeks. For all radio amateurs who take part in contests or simply want to know what's on the air. For each contest: start and end times (local and UTC), modes, bands and a link to the rules, plus one-click adding to your calendar. Data comes from the WA7BNM Contest Calendar and is updated automatically, plus local BFRA and club contests."
+    bg: "Календар на радиолюбителските контести за следващите 5 седмици. За всички радиолюбители, които участват в контести или просто искат да знаят какво има в ефира. За всеки контест: кога започва и свършва (местно време и UTC), видове работа, обхвати и линк към правилата, с възможност да го добавиш в календара си. Данните идват от WA7BNM Contest Calendar и се обновяват автоматично, плюс местни контести на БФРЛ и клубовете."
+```
 
 Power class (QRP, low power) is not in the source data, so it is not guessed; use `tags.manual` to
 label contests yourself. For the exact filtering rules see [SPEC.md](SPEC.md).

@@ -39,7 +39,8 @@ echo "ICS_TOKEN=$(openssl rand -hex 24)" > .env
   User-Agent-а, който се праща към contestcalendar.com, затова трябва да идентифицират вас, а не
   примерния оператор. URL-ът за контакт трябва да е ASCII (за IDN използвайте punycode).
 - Нагласете филтрите, `display.title` и часовата зона.
-- По желание задайте `operator.qrz_url` и `display.links` за линковете във footer-а (само https).
+- По желание задайте `operator.qrz_url` и `display.links` за линковете в хедъра (само https) и
+  `display.intro` за кратък текст под заглавието.
 
 След това стартирайте услугата:
 
@@ -60,7 +61,7 @@ docker compose up -d --build
 | --- | --- | --- |
 | `operator.callsign` | няма, задължителен | Вашата позивна; праща се в User-Agent-а |
 | `operator.contact_url` | няма, задължителен | URL, на който WA7BNM може да се свърже с вас; праща се в User-Agent-а |
-| `operator.qrz_url` | | По желание https линк във footer-а като `<callsign> в QRZ` |
+| `operator.qrz_url` | | По желание https линк в линковете на хедъра като `<callsign> в QRZ` |
 | `refresh_hours` | `6` | Минимум `3` |
 | `window.days_ahead` | `35` | Колко дни напред се показват контести |
 | `modes.include` | вижте `config.example.yaml` | Контестът остава, ако видовете му работа се пресичат с този списък (без значение главни/малки букви) |
@@ -69,10 +70,21 @@ docker compose up -d --build
 | `include.always` | | Regex-и; съвпадащите контести заобикалят изключенията и филтрите по вид работа/обхват (но не и времевия прозорец) |
 | `tags.manual[].match` | | Regex върху името на контеста |
 | `tags.manual[].label` | | Етикет, показван на страницата за контестите, съвпадащи с `match` |
-| `display.timezone` | `Europe/Sofia` | Часова зона за показване |
+| `display.timezone` | `Europe/Sofia` | Часовата зона на сайта; посетителите по подразбиране виждат своята зона и могат да превключат към тази |
 | `display.title` | | Заглавие на страницата |
-| `display.links[].url` | | По желание линкове във footer-а по ред; само https, отварят се в нов таб |
+| `display.intro.en` | | По желание кратък обикновен текст под заглавието; задължителен, когато `display.intro` е зададен, и резервен, когато липсва `bg` |
+| `display.intro.bg` | | По желание текст на български; на тесни екрани се показва само първото изречение |
+| `display.links[].url` | | По желание линкове в хедъра по ред, след WA7BNM и QRZ; само https, отварят се в нов таб |
 | `display.links[].label.{bg,en}` | | Текст на линка по език; `en` е задължителен и е резервен, когато липсва `bg` |
+
+Допълнителният текст изглежда така (текстът `en` е задължителен, `bg` се връща към него):
+
+```
+display:
+  intro:                  # optional short text under the title; plain text only, bg falls back to en
+    en: "A calendar of ham radio contests for the next 5 weeks. For all radio amateurs who take part in contests or simply want to know what's on the air. For each contest: start and end times (local and UTC), modes, bands and a link to the rules, plus one-click adding to your calendar. Data comes from the WA7BNM Contest Calendar and is updated automatically, plus local BFRA and club contests."
+    bg: "Календар на радиолюбителските контести за следващите 5 седмици. За всички радиолюбители, които участват в контести или просто искат да знаят какво има в ефира. За всеки контест: кога започва и свършва (местно време и UTC), видове работа, обхвати и линк към правилата, с възможност да го добавиш в календара си. Данните идват от WA7BNM Contest Calendar и се обновяват автоматично, плюс местни контести на БФРЛ и клубовете."
+```
 
 Класът по мощност (QRP, low power) липсва в изходните данни, затова не се отгатва; ползвайте
 `tags.manual`, за да си етикетирате контестите сами. Точните правила за филтриране са в

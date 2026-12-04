@@ -112,11 +112,17 @@ attaches labels such as `qrp-friendly` or `LZ` to contest names by regex; they a
   `prefers-color-scheme`, with a manual toggle. Readable and usable on a phone (single column),
   two or three columns on desktop.
 - Grouped by day with sticky day headers ("Днес", "Утре", then weekday + date).
-- Each contest card shows: name, time window in **Europe/Sofia** (primary) and **UTC** (secondary),
-  duration, mode chips, band chips, manual tags, and a **status badge**: "в ход" / "live now",
-  "започва след 3 ч" / "starts in 3 h", "приключи" is never shown (ended contests are dropped).
-- Colour-coded mode chips (CW, FT8/FT4/DIGITAL, RTTY, SSB) with a legend; colours must keep WCAG AA
-  contrast in both themes and not be the only carrier of meaning (chips also have text).
+- Each contest card shows: name, time window in the **display time zone** (`display.timezone`,
+  default `Europe/Sofia`; primary) and **UTC** (secondary), duration, mode chips, band chips, manual
+  tags, and a **status badge**: "в ход" / "live now", "започва след 3 ч" / "starts in 3 h",
+  "приключи" is never shown (ended contests are dropped).
+- **Session cards**: a contest with several time slots on the same day (in the display time zone)
+  is one card listing the slots, not one card per slot. The badge is "live now" while any slot is
+  running, otherwise the countdown to the next slot. The duration is shown only when all slots have
+  the same length.
+- Colour-coded mode chips in groups (CW, SSB, AM, FM, the digital modes FT8/FT4/DIGITAL/PSK sharing
+  one colour, RTTY, SSTV) with a legend; colours must keep WCAG AA contrast in both themes and not
+  be the only carrier of meaning (chips also have text).
 
 ### Interactions (progressive enhancement)
 
@@ -127,6 +133,14 @@ vanilla JS (no frameworks, no CDN, no external requests) adds:
   query string (`?mode=CW&band=40m&q=lz`) so a filtered view can be shared.
 - **Live status badges** that update every minute from the times embedded in `data-*` attributes.
 - **Theme toggle** remembered in `localStorage` (wrapped in try/catch; works without it).
+- **Visitor time zone**: by default the times are shown in the visitor's own time zone (UTC stays
+  as the secondary time). A note under the header names the zone in use and has a toggle to switch
+  to the site's `display.timezone` and back; the choice is kept in `localStorage` under `lzcc-tz`
+  (try/catch). Switching rebuilds the day groups and session cards in the browser. Without
+  JavaScript the page keeps the server-rendered times in the display time zone.
+- **Mobile filter panel**: below 600 px the filter chips, search and legend sit in a collapsible
+  panel opened by a button once the script has run (without JavaScript they stay visible); from
+  600 px up they are always visible.
 
 ### Bilingual UI (bg / en)
 
@@ -158,14 +172,20 @@ phones.
 
 ### Footer / header
 
-- Header: title from config, last refresh time, language switch, theme toggle.
-- Visible attribution: "Данни: WA7BNM Contest Calendar" / "Data: WA7BNM Contest Calendar",
-  linking to https://www.contestcalendar.com/. It stays as it is and separate from the links below.
-- Optional configured links, in a separate `<nav>` after the attribution (nothing is hard-coded and
-  nothing is shown when they are not configured): `operator.qrz_url` first, as "<callsign> on QRZ",
-  then `display.links[]` (`url` plus `label: {bg, en}`) in config order. All URLs must be https
-  (anything else is a config error); links open in a new tab with `rel="noopener noreferrer"`. The
-  label for the page language is used, with the `en` label (required) as the fallback.
+- Header: title from config, last refresh time, language switch, theme toggle, the visitor
+  time-zone note, the optional intro and the header link row.
+- Optional intro, `display.intro` with `en` (required when the key is set) and `bg` (optional,
+  falls back to `en`); plain text only, rendered escaped. On narrow screens only the first sentence
+  is shown, with the rest behind a "More" ("Повече") disclosure. Nothing is shown when it is not configured.
+- Header link row, a `<nav>` in the header: "WA7BNM Contest Calendar" (https://www.contestcalendar.com/) first, then
+  `operator.qrz_url` as "<callsign> on QRZ" when set, then `display.links[]` (`url` plus
+  `label: {bg, en}`) in config order. All URLs must be https (anything else is a config error);
+  links open in a new tab with `rel="noopener noreferrer"`. The label for the page language is
+  used, with the `en` label (required) as the fallback. The WA7BNM link is always present; the
+  others are not hard-coded and are shown only when configured.
+- Footer: the visible attribution "Данни: WA7BNM Contest Calendar" / "Data: WA7BNM Contest
+  Calendar", linking to https://www.contestcalendar.com/. It stays in the footer as required by
+  the WA7BNM Terms of Use.
 - No tracking, no analytics, no cookies, no external fonts or scripts.
 
 ## Other outputs
@@ -230,7 +250,11 @@ Written to `OUTPUT_DIR` (default `/data/public`), atomically (temp file, then re
   `requirements-dev.txt` with `--require-hashes` and runs `ruff check .`, `ruff format --check .` and
   `pytest`. The same three must pass locally or in the `test` container.
 - Also cover the curated extras (validation, safety checks, filtering, deduplication, rendering, ICS),
-  the footer links config and rendering, and the workflow and ignore-file checks.
+  the header links and intro config and rendering, and the workflow and ignore-file checks.
+- New in 1.3: `tests/test_sessions.py` (session cards), `tests/test_mode_colours.py` (mode groups
+  and legend), `tests/test_theme_icon.py` (theme toggle icon), `tests/test_filter_panel.py` (mobile
+  filter panel), and `tests/test_app_js.py` plus `tests/js/app_logic.test.js` (the page script's
+  visitor time zone and session grouping logic, run with Node when it is installed).
 
 ## Out of scope (v1)
 
