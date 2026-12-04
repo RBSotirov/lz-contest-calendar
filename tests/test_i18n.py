@@ -61,7 +61,8 @@ def test_attribution_url_identical() -> None:
 
 def test_format_placeholders_match() -> None:
     bg, en = load("bg"), load("en")
-    for path in ("badge.starts_in", "js.starts_in", "js.day_label"):
+    expected = {"js.tz_visitor": {"{zone}"}, "js.tz_site": {"{zone}"}, "js.filters_btn": {"{n}"}}
+    for path in ("badge.starts_in", "js.starts_in", "js.day_label", *expected):
         found = []
         for data in (bg, en):
             node: Any = data
@@ -69,6 +70,13 @@ def test_format_placeholders_match() -> None:
                 node = node[part]
             found.append(set(re.findall(r"\{\w+\}", node)))
         assert found[0] == found[1], path
+        if path in expected:
+            assert found[0] == expected[path], path
+
+
+@pytest.mark.parametrize("lang", ["bg", "en"])
+def test_local_label_is_zone_neutral(lang: str) -> None:
+    assert not re.search(r"Sofia|София", load(lang)["local"])
 
 
 def test_static_assets_are_self_contained() -> None:

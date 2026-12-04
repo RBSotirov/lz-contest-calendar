@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from conftest import FIXTURE_NOW, load_fixture
+from lzcc import render
 from lzcc.details import DetailStore, RateLimiter
 from lzcc.fetch import Fetcher
 from lzcc.main import (
@@ -715,12 +716,15 @@ def test_unknown_label_language_is_ignored_with_a_warning(tmp_path: Path, caplog
     assert "de" in caplog.text
 
 
-def test_footer_reaches_the_rendered_page(tmp_path: Path) -> None:
+def test_header_links_reach_the_rendered_page(tmp_path: Path) -> None:
     settings = replace(load_operator(tmp_path, FOOTER_YAML), output_dir=tmp_path / "public", cache_dir=tmp_path / "c")
     fetcher, store = make_parts(settings, Site())
     refresh_once(settings, fetcher, store, FIXTURE_NOW)
     html = (settings.output_dir / "index.html").read_text(encoding="utf-8")
-    assert "LZ3RBS в QRZ" in html and 'href="https://bfra.bg/"' in html
+    header, footer = html[: html.index("</header>")], html[html.index("<footer>") :]
+    assert "LZ3RBS в QRZ" in header and 'href="https://bfra.bg/"' in header
+    assert "WA7BNM Contest Calendar" in header
+    assert "LZ3RBS" not in footer and "bfra.bg" not in footer
 
 
 def test_two_extras_for_one_two_window_wa7bnm_contest_join_their_notes(tmp_path: Path) -> None:
@@ -736,3 +740,59 @@ def test_two_extras_for_one_two_window_wa7bnm_contest_join_their_notes(tmp_path:
     assert loaded == 2 and warnings == []
     assert [c.id for c in merged] == ["700"]
     assert merged[0].notes == "First note\nSecond note"
+
+
+# --- intro config -----------------------------------------------------------------------------
+
+
+def test_intro_is_parsed_and_whitespace_collapsed(tmp_path: Path) -> None:
+    intro = 'en: "  Contest   calendar\\n for LZ "\n    bg: " Календар   на  контестите "\n'
+    settings = load_operator(tmp_path, OPERATOR_YAML + "display:\n  intro:\n    " + intro)
+    parsed = settings.display["intro"]
+    assert parsed == {"en": "Contest calendar for LZ", "bg": "Календар на контестите"}
+    assert type(parsed["en"]) is str
+
+
+def test_intro_bg_is_optional(tmp_path: Path) -> None:
+    settings = load_operator(tmp_path, OPERATOR_YAML + "display: {intro: {en: Hello}}\n")
+    assert settings.display["intro"] == {"en": "Hello"}
+
+
+def test_intro_is_absent_without_the_key(tmp_path: Path) -> None:
+    assert "intro" not in load_operator(tmp_path, operator_yaml()).display
+    assert "intro" not in load_operator(tmp_path, OPERATOR_YAML + "display: {timezone: Europe/Sofia}\n").display
+
+
+@pytest.mark.parametrize(
+    ("extra_yaml", "key"),
+    [
+        ("display: {intro: 'Hello'}\n", "display.intro"),
+        ("display: {intro: ['Hello']}\n", "display.intro"),
+        ("display: {intro: {bg: Здравей}}\n", "display.intro.en"),
+        ("display: {intro: {en: ''}}\n", "display.intro.en"),
+        ("display: {intro: {en: '   '}}\n", "display.intro.en"),
+        ("display: {intro: {en: 5}}\n", "display.intro.en"),
+        ("display: {intro: {en: Hello, bg: ''}}\n", "display.intro.bg"),
+        ("display: {intro: {en: Hello, bg: [x]}}\n", "display.intro.bg"),
+    ],
+)
+def test_bad_intro_is_rejected(tmp_path: Path, extra_yaml: str, key: str) -> None:
+    with pytest.raises(ConfigError, match=re.escape(key)):
+        load_operator(tmp_path, OPERATOR_YAML + extra_yaml)
+
+
+def test_unknown_intro_language_is_ignored_with_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        settings = load_operator(tmp_path, OPERATOR_YAML + "display: {intro: {en: Hello, de: Hallo}}\n")
+    assert settings.display["intro"] == {"en": "Hello"}
+    assert "display.intro" in caplog.text and "de" in caplog.text
+
+
+def test_example_config_has_the_intro_example() -> None:
+    intro = load_settings({"ICS_TOKEN": TOKEN}, EXAMPLE_CONFIG).display["intro"]
+    assert intro["en"].startswith("A calendar of ham radio contests for the next 5 weeks. ")
+    assert intro["bg"].startswith("Календар на радиолюбителските контести за следващите 5 седмици. ")
+    assert intro["en"].endswith("plus local BFRA and club contests.")
+    assert intro["bg"].endswith("плюс местни контести на БФРЛ и клубовете.")
+    assert render._intro_view(intro["en"])["rest"] is not None
+    assert render._intro_view(intro["bg"])["rest"] is not None

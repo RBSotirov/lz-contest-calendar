@@ -170,3 +170,11 @@ def test_wa7bnm_event_is_unchanged_except_for_merged_notes() -> None:
     merged = Occurrence(Contest(**{**plain.contest.__dict__, "notes": "From the club"}), plain.window)
     (after,) = _events(build_ics([merged], NOW))
     assert str(after["DESCRIPTION"]).split("\n") == [*lines, "Notes: From the club"]
+
+
+def test_multi_window_contest_emits_one_event_per_window() -> None:
+    windows = (_window(5, 13), _window(5, 17), _window(5, 21))
+    contest = Contest(id="9", name="Multi", windows=windows, details=Details(), modes=frozenset(), bands=frozenset())
+    events = _events(build_ics([Occurrence(contest, w) for w in windows], NOW))
+    assert len(events) == 3
+    assert len({str(e["UID"]) for e in events}) == 3

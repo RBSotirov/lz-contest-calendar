@@ -228,6 +228,27 @@ def _footer(config: Mapping[str, Any], display: Mapping[str, Any], callsign: str
     return Footer(qrz=qrz, links=tuple(links))
 
 
+def _intro(raw: Any) -> dict[str, str]:
+    """The validated `display.intro` as `{lang: text}`; `en` is the fallback for every language."""
+    if not isinstance(raw, Mapping):
+        raise ConfigError("config: display.intro must be a mapping with an 'en' text and optionally 'bg'")
+    if "en" not in raw:
+        raise ConfigError("config: display.intro.en is required (it is the fallback for every language)")
+    intro: dict[str, str] = {}
+    for lang in ("bg", "en"):
+        if lang not in raw:
+            continue
+        value = raw[lang]
+        text = " ".join(value.split()) if isinstance(value, str) else ""
+        if not text:
+            raise ConfigError(f"config: display.intro.{lang} must be a non-empty string")
+        intro[lang] = text
+    ignored = sorted(str(k) for k in raw if k not in ("bg", "en"))
+    if ignored:
+        log.warning("config: display.intro has no UI language %s; ignored", ", ".join(ignored))
+    return intro
+
+
 def load_settings(env: Mapping[str, str], config_path: Path) -> Settings:
     """Build `Settings` from the environment and the YAML file at `config_path`."""
     token = env.get("ICS_TOKEN", "")
@@ -283,6 +304,8 @@ def load_settings(env: Mapping[str, str], config_path: Path) -> Settings:
 
     footer = _footer(config, display, callsign)
     display.pop("links", None)  # the footer is the single source of truth for the links
+    if "intro" in display:
+        display["intro"] = _intro(display["intro"])
 
     return Settings(
         ics_token=token,

@@ -12,7 +12,7 @@ badge:
   d: "дни"
 duration: "Продължителност"
 utc: "UTC"
-local: "Местно време (София)"
+local: "Местно време"
 needs_review: "Непълни данни — провери"
 tags_label: "Етикети"
 modes_label: "Видове работа"
@@ -33,11 +33,13 @@ header:
   last_refresh: "Последно обновяване"
   lang_switch_label: "Език"
   theme_toggle: "Смени светла/тъмна тема"
+  more: "Повече"
+  links_label: "Полезни връзки"
+  wa7bnm_link: "WA7BNM Contest Calendar"
+  qrz: "{callsign} в QRZ"
 footer:
   attribution: "Данни: WA7BNM Contest Calendar"
   attribution_url: "https://www.contestcalendar.com/"
-  qrz: "{callsign} в QRZ"
-  links_label: "Полезни връзки"
 starting:
   title: "Първото обновяване е в ход"
   message: "Календарът се подготвя. Опитайте отново след минута."
@@ -45,8 +47,11 @@ legend:
   title: "Легенда на видовете работа"
   cw: "CW — телеграфия"
   ssb: "SSB — телефония"
-  digital: "FT8/FT4/DIGITAL — цифрови видове"
+  am: "AM — амплитудна модулация"
+  fm: "FM — честотна модулация"
+  digital: "FT8/FT4/PSK/DIGITAL — цифрови видове"
   rtty: "RTTY — радиотелетайп"
+  sstv: "SSTV — телевизия с бавно сканиране"
 filters:
   modes: "Вид работа"
   bands: "Обхват"
@@ -55,6 +60,8 @@ filters:
   clear: "Изчисти филтрите"
 empty: "Няма състезания, които отговарят на избора."
 js:
+  filters: "Филтри"
+  filters_btn: "Филтри ({n})"
   live_now: "в ход"
   starts_in: "започва след {n} {unit}"
   unit_min: "мин"
@@ -65,5 +72,9 @@ js:
   ended: "приключи"
   no_match: "Няма състезания, които отговарят на избора."
   day_label: "{weekday}, {day} {month}"
+  tz_visitor: "Часовете са във вашата часова зона: {zone}"
+  tz_site: "Часовете са в часовата зона на сайта: {zone}"
+  tz_use_site: "Покажи времето на сайта"
+  tz_use_visitor: "Покажи моето време"
   weekdays: ["понеделник", "вторник", "сряда", "четвъртък", "петък", "събота", "неделя"]
   months: ["яну", "фев", "мар", "апр", "май", "юни", "юли", "авг", "сеп", "окт", "ное", "дек"]

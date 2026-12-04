@@ -12,7 +12,7 @@ badge:
   d: "d"
 duration: "Duration"
 utc: "UTC"
-local: "Local time (Sofia)"
+local: "Local time"
 needs_review: "Incomplete data — please check"
 tags_label: "Tags"
 modes_label: "Modes"
@@ -33,11 +33,13 @@ header:
   last_refresh: "Last refresh"
   lang_switch_label: "Language"
   theme_toggle: "Switch light/dark theme"
+  more: "More"
+  links_label: "Useful links"
+  wa7bnm_link: "WA7BNM Contest Calendar"
+  qrz: "{callsign} on QRZ"
 footer:
   attribution: "Data: WA7BNM Contest Calendar"
   attribution_url: "https://www.contestcalendar.com/"
-  qrz: "{callsign} on QRZ"
-  links_label: "Useful links"
 starting:
   title: "First refresh in progress"
   message: "The calendar is being prepared. Please try again in a minute."
@@ -45,8 +47,11 @@ legend:
   title: "Mode legend"
   cw: "CW — telegraphy"
   ssb: "SSB — voice"
-  digital: "FT8/FT4/DIGITAL — digital modes"
+  am: "AM — amplitude modulation"
+  fm: "FM — frequency modulation"
+  digital: "FT8/FT4/PSK/DIGITAL — digital modes"
   rtty: "RTTY — radioteletype"
+  sstv: "SSTV — slow-scan television"
 filters:
   modes: "Mode"
   bands: "Band"
@@ -55,6 +60,8 @@ filters:
   clear: "Clear filters"
 empty: "No contests match your selection."
 js:
+  filters: "Filters"
+  filters_btn: "Filters ({n})"
   live_now: "live now"
   starts_in: "starts in {n} {unit}"
   unit_min: "min"
@@ -65,5 +72,9 @@ js:
   ended: "ended"
   no_match: "No contests match your selection."
   day_label: "{weekday}, {month} {day}"
+  tz_visitor: "Times are in your time zone: {zone}"
+  tz_site: "Times are in the site's time zone: {zone}"
+  tz_use_site: "Show site time"
+  tz_use_visitor: "Show my time"
   weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
   months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]

@@ -6,7 +6,16 @@ import pytest
 
 from conftest import FIXTURE_NOW
 from lzcc.parse import Contest, Details, Occurrence, Window
-from lzcc.render import Footer, FooterLink, RenderStatus, gcal_link, inline_hashes, render_pages, render_starting_pages
+from lzcc.render import (
+    LEGEND,
+    Footer,
+    FooterLink,
+    RenderStatus,
+    gcal_link,
+    inline_hashes,
+    render_pages,
+    render_starting_pages,
+)
 
 CFG = {"timezone": "Europe/Sofia", "title": "Контести — LZ3RBS (KN12)"}
 STATUS = RenderStatus(last_refresh=FIXTURE_NOW)
@@ -38,8 +47,8 @@ def pages(occs: list[Occurrence], now: datetime = NOW) -> dict[str, str]:
 def test_both_pages_with_lang() -> None:
     out = pages([occ()])
     assert set(out) == {"index.html", "en/index.html"}
-    assert '<html lang="bg">' in out["index.html"]
-    assert '<html lang="en">' in out["en/index.html"]
+    assert '<html lang="bg" data-site-tz="Europe/Sofia">' in out["index.html"]
+    assert '<html lang="en" data-site-tz="Europe/Sofia">' in out["en/index.html"]
     assert "Контести — LZ3RBS (KN12)" in out["en/index.html"]
 
 
@@ -213,16 +222,44 @@ def test_data_attributes_for_js_contract() -> None:
     assert 'data-filter="band" data-value="160m"' in html
     assert '<div id="filters" hidden>' in html and 'id="q"' in html and 'id="clear"' in html
     assert 'id="theme-toggle"' in html
+    assert 'data-contest="101"' in html
+    assert '<li class="slot" data-start=' in html
+    assert '<html lang="en" data-site-tz="Europe/Sofia">' in html
+
+
+def test_site_tz_comes_from_config_and_tz_note_is_hidden() -> None:
+    out = render_pages([occ()], {**CFG, "timezone": "America/Los_Angeles"}, NOW, STATUS)
+    for html in (v.decode("utf-8") for v in out.values()):
+        assert 'data-site-tz="America/Los_Angeles"' in html
+        assert '<html lang="' in html and 'data-site-tz="Europe/Sofia"' not in html
+        assert re.search(r'<div id="tz-note"[^>]*\shidden[\s>]', html)
+        assert 'id="tz-text"' in html and 'id="tz-toggle"' in html
 
 
 def test_mode_chips_and_tags_and_review_marker() -> None:
     plain = pages([occ(tags=("LZ", "qrp-friendly"), modes=frozenset({"RTTY"}))])
-    assert '<span class="mode" data-mode="RTTY">RTTY</span>' in plain["en/index.html"]
+    assert '<span class="mode mode-rtty" data-mode="RTTY">RTTY</span>' in plain["en/index.html"]
     assert '<span class="tag">LZ</span>' in plain["en/index.html"]
     assert "Incomplete data" not in plain["en/index.html"]
     flagged = pages([occ(needs_review=True)])
     assert '<span class="review">Incomplete data — please check</span>' in flagged["en/index.html"]
     assert "Непълни данни — провери" in flagged["index.html"]
+
+
+def test_ft8_chip_carries_the_digital_group_class() -> None:
+    html = pages([occ(modes=frozenset({"FT8"}))])["en/index.html"]
+    assert '<span class="mode mode-digital" data-mode="FT8">FT8</span>' in html
+    assert 'data-mode="FT8"' in html.split('class="card"')[1]
+
+
+@pytest.mark.parametrize("page", ["index.html", "en/index.html"])
+def test_legend_lists_every_group(page: str) -> None:
+    html = pages([occ()])[page]
+    legend = re.search(r'<ul class="legend".*?</ul>', html, re.DOTALL)
+    assert legend is not None
+    for group, _ in LEGEND:
+        assert f'<li class="mode-{group}">' in legend.group(0)
+    assert len(re.findall(r"<li ", legend.group(0))) == len(LEGEND)
 
 
 def test_language_switch_links() -> None:
@@ -387,55 +424,144 @@ def test_extra_gcal_link_uses_the_source_url() -> None:
     assert "contestcalendar.com" not in details
 
 
-# --- footer links ---------------------------------------------------------------------------
+# --- header: links, intro, structure ----------------------------------------------------------
 
 QRZ = ("https://www.qrz.com/db/LZ3RBS", "LZ3RBS")
 LINKS = (
     FooterLink("https://bfra.bg/", {"bg": "БФРЛ", "en": "BFRA"}),
     FooterLink("https://vhfcontest.bfra.bg/", {"en": "BFRA <VHF>"}),
 )
+TWO_SENTENCES = "First sentence here. Second one follows!"
 
 
-def footer_pages(footer: Footer | None) -> dict[str, str]:
-    out = render_pages([occ()], CFG, NOW, STATUS, footer)
+def header_pages(footer: Footer | None = None, cfg: dict[str, object] | None = None) -> dict[str, str]:
+    out = render_pages([occ()], cfg or CFG, NOW, STATUS, footer)
     return {k: v.decode("utf-8") for k, v in out.items()}
+
+
+def header_html(html: str) -> str:
+    return html[html.index("<header>") : html.index("</header>")]
 
 
 def footer_html(html: str) -> str:
     return html[html.index("<footer>") : html.index("</footer>")]
 
 
-def test_footer_is_unchanged_without_configured_links() -> None:
+def link_anchors(html: str) -> list[tuple[str, str]]:
+    return re.findall(r'<a href="([^"]+)" target="_blank" rel="noopener noreferrer">([^<]+)</a>', html)
+
+
+def nav_html(html: str) -> str:
+    start = html.index('<nav class="header-links"')
+    return html[start : html.index("</nav>", start)]
+
+
+def test_header_links_always_start_with_wa7bnm() -> None:
     for footer in (None, Footer()):
-        html = footer_html(footer_pages(footer)["en/index.html"])
-        assert "<nav" not in html
-        assert html.count("<a ") == 1
+        nav = nav_html(header_html(header_pages(footer)["en/index.html"]))
+        assert 'aria-label="Useful links"' in nav
+        assert link_anchors(nav) == [("https://www.contestcalendar.com/", "WA7BNM Contest Calendar")]
+    bg_nav = nav_html(header_html(header_pages()["index.html"]))
+    assert link_anchors(bg_nav) == [("https://www.contestcalendar.com/", "WA7BNM Contest Calendar")]
 
 
-def test_footer_links_in_order_with_labels_and_fallback() -> None:
-    out = footer_pages(Footer(QRZ, LINKS))
-    en, bg = footer_html(out["en/index.html"]), footer_html(out["index.html"])
-    anchors = re.findall(r'<a href="([^"]+)" target="_blank" rel="noopener noreferrer">([^<]+)</a>', en)
-    assert anchors == [
+def test_header_links_in_order_with_labels_and_fallback() -> None:
+    out = header_pages(Footer(QRZ, LINKS))
+    en, bg = nav_html(header_html(out["en/index.html"])), nav_html(header_html(out["index.html"]))
+    assert link_anchors(en) == [
+        ("https://www.contestcalendar.com/", "WA7BNM Contest Calendar"),
         ("https://www.qrz.com/db/LZ3RBS", "LZ3RBS on QRZ"),
         ("https://bfra.bg/", "BFRA"),
         ("https://vhfcontest.bfra.bg/", "BFRA &lt;VHF&gt;"),
     ]
-    assert [label for _, label in re.findall(r'<a href="([^"]+)" target="_blank"[^>]*>([^<]+)</a>', bg)] == [
+    assert [label for _, label in link_anchors(bg)] == [
+        "WA7BNM Contest Calendar",
         "LZ3RBS в QRZ",
         "БФРЛ",
         "BFRA &lt;VHF&gt;",  # no bg label: the English one
     ]
 
 
-def test_footer_attribution_stays_separate_from_the_link_nav() -> None:
-    html = footer_html(footer_pages(Footer(None, LINKS))["en/index.html"])
-    attribution = html.index('<a href="https://www.contestcalendar.com/" rel="noopener noreferrer">')
-    nav = html.index('<nav class="footer-links" aria-label="Useful links">')
-    assert attribution < nav
-    assert "contestcalendar" not in html[nav:]
+def test_header_with_only_qrz() -> None:
+    nav = nav_html(header_html(header_pages(Footer(QRZ))["en/index.html"]))
+    assert [label for _, label in link_anchors(nav)] == ["WA7BNM Contest Calendar", "LZ3RBS on QRZ"]
 
 
-def test_footer_with_only_qrz() -> None:
-    html = footer_html(footer_pages(Footer(QRZ))["en/index.html"])
-    assert "LZ3RBS on QRZ" in html and html.count("<a ") == 2
+def test_footer_keeps_only_the_attribution_link() -> None:
+    for footer in (None, Footer(QRZ, LINKS)):
+        html = footer_html(header_pages(footer)["en/index.html"])
+        assert "<nav" not in html
+        assert html.count("<a ") == 1
+        assert '<a href="https://www.contestcalendar.com/" rel="noopener noreferrer">' in html
+        assert "BFRA" not in html and "QRZ" not in html
+
+
+def test_header_order_top_row_tz_note_intro_links() -> None:
+    cfg = {**CFG, "intro": {"en": TWO_SENTENCES}}
+    html = header_html(header_pages(Footer(QRZ, LINKS), cfg)["en/index.html"])
+    positions = [
+        html.index('<div class="header-top">'),
+        html.index('id="tz-note"'),
+        html.index('class="intro intro-wide"'),
+        html.index('<nav class="header-links"'),
+    ]
+    assert positions == sorted(positions)
+    top = html[positions[0] : positions[1]]
+    assert top.index("<h1>") < top.index('class="header-controls"')
+    assert top.index('class="header-controls"') < top.index('id="lang-switch"') < top.index('id="theme-toggle"')
+    assert top.index("Last refresh") < top.index('class="header-controls"')
+
+
+def test_tz_note_placeholder_is_hidden_and_empty_of_text() -> None:
+    html = header_html(header_pages()["en/index.html"])
+    note = re.search(r'<div id="tz-note"[^>]*hidden[^>]*>(.*?)</div>', html, re.S)
+    assert note
+    assert 'id="tz-text"' in note.group(1) and '<button type="button" id="tz-toggle"' in note.group(1)
+
+
+def test_no_intro_means_no_intro_element() -> None:
+    for cfg in (CFG, {**CFG, "intro": {}}):
+        for html in header_pages(None, cfg).values():
+            assert 'class="intro' not in html
+
+
+def test_intro_with_one_sentence_renders_only_the_wide_paragraph() -> None:
+    html = header_html(header_pages(None, {**CFG, "intro": {"en": "Just one sentence."}})["en/index.html"])
+    assert '<p class="intro intro-wide">Just one sentence.</p>' in html
+    assert "intro-narrow" not in html and "<details" not in html
+
+
+def test_intro_with_two_sentences_adds_the_narrow_details() -> None:
+    html = header_html(header_pages(None, {**CFG, "intro": {"en": TWO_SENTENCES}})["en/index.html"])
+    assert f'<p class="intro intro-wide has-narrow">{TWO_SENTENCES}</p>' in html
+    summary = '<summary>First sentence here. <span class="more">More</span></summary>'
+    assert f'<details class="intro intro-narrow">{summary}<p>Second one follows!</p></details>' in html
+
+
+def test_intro_more_text_is_localized() -> None:
+    cfg = {**CFG, "intro": {"en": TWO_SENTENCES}}
+    out = header_pages(None, cfg)
+    assert '<span class="more">More</span>' in out["en/index.html"]
+    assert '<span class="more">Повече</span>' in out["index.html"]
+
+
+@pytest.mark.parametrize("sentence_end", [".", "!", "?", "…"])
+def test_intro_splits_after_any_sentence_end_mark(sentence_end: str) -> None:
+    html = header_pages(None, {**CFG, "intro": {"en": f"One{sentence_end} Two"}})["en/index.html"]
+    assert f"<summary>One{sentence_end} " in html and "<p>Two</p></details>" in html
+
+
+def test_intro_is_escaped_in_both_variants() -> None:
+    cfg = {**CFG, "intro": {"en": "A <b>bold</b> start. Then <i>more</i> & more."}}
+    html = header_html(header_pages(None, cfg)["en/index.html"])
+    assert "<b>" not in html and "<i>" not in html
+    assert html.count("A &lt;b&gt;bold&lt;/b&gt; start.") == 2
+    assert "Then &lt;i&gt;more&lt;/i&gt; &amp; more." in html
+
+
+def test_intro_uses_the_page_language_and_falls_back_to_english() -> None:
+    both = header_pages(None, {**CFG, "intro": {"en": "English text.", "bg": "Български текст."}})
+    assert "Български текст." in both["index.html"] and "English text." not in both["index.html"]
+    assert "English text." in both["en/index.html"] and "Български" not in both["en/index.html"]
+    only_en = header_pages(None, {**CFG, "intro": {"en": "English text."}})
+    assert 'class="intro intro-wide">English text.</p>' in only_en["index.html"]

@@ -6,12 +6,14 @@
  *   light: text #1a1d21 on #ffffff 16.9, on card #f3f5f8 15.5; muted #4a5563 on #ffffff 7.6,
  *          on card 6.9; link/accent #0b5cad on #ffffff 6.7, on card 6.1; white on accent 6.7;
  *          mode chips CW #6b3a00/#fde8c8 7.9, SSB #0b3d6e/#d6eafd 8.9, DIGITAL #14532d/#dff5e1 7.9,
- *          RTTY #46207a/#eadcfa 9.2; live badge #14532d/#dff5e1 7.9; soon badge #0b3d6e/#e0ecf9 9.2;
+ *          RTTY #46207a/#eadcfa 9.2, FM #7a1230/#fcdde5 8.5, AM #0b4f4a/#d4f1ee 7.9,
+ *          SSTV #3f4a14/#e8efc4 8.0; live badge #14532d/#dff5e1 7.9; soon badge #0b3d6e/#e0ecf9 9.2;
  *          review marker #5c4400/#fff1c2 8.2.
  *   dark:  text #e8ebef on #12151a 15.3, on card #1c2128 13.5; muted #a9b3bf on #12151a 8.6,
  *          on card 7.6; accent #8ec1ff on #12151a 9.8, on card 8.7; #0b1220 on accent 10.0;
  *          mode chips CW #ffd9a0/#4a2d00 9.4, SSB #bfe0ff/#0e3558 9.2, DIGITAL #bfeccb/#12401f 9.0,
- *          RTTY #e0ccff/#3a1f5e 9.3; live badge #bfeccb/#12401f 9.0; soon badge #8ec1ff/#1d3552 6.7;
+ *          RTTY #e0ccff/#3a1f5e 9.3, FM #ffc9d8/#5a1229 9.4, AM #b8efe9/#0d423e 8.9,
+ *          SSTV #e3ecb0/#3a4210 8.6; live badge #bfeccb/#12401f 9.0; soon badge #8ec1ff/#1d3552 6.7;
  *          review marker #ffe9a8/#4d3b00 9.0.
  * Mode chips always carry their text label, so colour is never the only signal.
  */
@@ -29,6 +31,9 @@
   --ssb-bg: #d6eafd; --ssb-fg: #0b3d6e;
   --digital-bg: #dff5e1; --digital-fg: #14532d;
   --rtty-bg: #eadcfa; --rtty-fg: #46207a;
+  --fm-bg: #fcdde5; --fm-fg: #7a1230;
+  --am-bg: #d4f1ee; --am-fg: #0b4f4a;
+  --sstv-bg: #e8efc4; --sstv-fg: #3f4a14;
   --live-bg: #dff5e1; --live-fg: #14532d;
   --soon-bg: #e0ecf9; --soon-fg: #0b3d6e;
   --review-bg: #fff1c2; --review-fg: #5c4400;
@@ -49,6 +54,9 @@
     --ssb-bg: #0e3558; --ssb-fg: #bfe0ff;
     --digital-bg: #12401f; --digital-fg: #bfeccb;
     --rtty-bg: #3a1f5e; --rtty-fg: #e0ccff;
+    --fm-bg: #5a1229; --fm-fg: #ffc9d8;
+    --am-bg: #0d423e; --am-fg: #b8efe9;
+    --sstv-bg: #3a4210; --sstv-fg: #e3ecb0;
     --live-bg: #12401f; --live-fg: #bfeccb;
     --soon-bg: #1d3552; --soon-fg: #8ec1ff;
     --review-bg: #4d3b00; --review-fg: #ffe9a8;
@@ -69,6 +77,9 @@
   --ssb-bg: #0e3558; --ssb-fg: #bfe0ff;
   --digital-bg: #12401f; --digital-fg: #bfeccb;
   --rtty-bg: #3a1f5e; --rtty-fg: #e0ccff;
+  --fm-bg: #5a1229; --fm-fg: #ffc9d8;
+  --am-bg: #0d423e; --am-fg: #b8efe9;
+  --sstv-bg: #3a4210; --sstv-fg: #e3ecb0;
   --live-bg: #12401f; --live-fg: #bfeccb;
   --soon-bg: #1d3552; --soon-fg: #8ec1ff;
   --review-bg: #4d3b00; --review-fg: #ffe9a8;
@@ -95,15 +106,27 @@ header, main, footer {
   padding: 0.75rem 1rem;
 }
 
-header {
+.header-top {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 1rem;
   justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.header-controls { white-space: nowrap; flex-shrink: 0; }
+
+h1 { font-size: 1.4rem; margin: 0; overflow-wrap: anywhere; }
+
+.intro { margin: 0.5rem 0 0; color: var(--muted); }
+.intro-narrow { display: none; }
+.intro-narrow summary { cursor: pointer; }
+.intro-narrow .more { color: var(--accent); text-decoration: underline; }
+.intro-narrow p { margin: 0.25rem 0 0; }
+@media (max-width: 599px) {
+  .intro-narrow { display: block; }
+  .intro-wide.has-narrow { display: none; }
 }
 
-h1 { font-size: 1.4rem; margin: 0; }
+.header-links { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin-top: 0.5rem; font-size: 0.875rem; }
 .muted { color: var(--muted); font-size: 0.875rem; }
 
 #lang-switch a { margin-right: 0.5rem; font-weight: 600; }
@@ -118,6 +141,26 @@ button, input[type="search"] {
   padding: 0.3rem 0.75rem;
 }
 button { cursor: pointer; }
+
+/* theme toggle: moon in the light theme, sun in the dark theme */
+#theme-toggle { display: inline-flex; align-items: center; padding: 0.3rem 0.5rem; }
+#theme-toggle svg { display: block; }
+#theme-toggle .icon-sun { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) #theme-toggle .icon-moon { display: none; }
+  :root:not([data-theme="light"]) #theme-toggle .icon-sun { display: block; }
+}
+:root[data-theme="dark"] #theme-toggle .icon-moon { display: none; }
+:root[data-theme="dark"] #theme-toggle .icon-sun { display: block; }
+
+/* filter panel: collapses behind a toggle on narrow screens once JS has run */
+#filters-btn { margin-bottom: 0.75rem; }
+@media (max-width: 599px) {
+  #filter-panel.js:not(.open) #filter-panel-body { display: none; }
+}
+@media (min-width: 600px) {
+  #filters-btn { display: none; }
+}
 
 /* filter bar */
 #filters {
@@ -137,6 +180,7 @@ button.chip[aria-pressed="true"] {
 
 /* legend */
 .legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.legend li { padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
 
 /* day groups: single column on phones, two or three columns on wider screens */
 .day-title {
@@ -172,6 +216,10 @@ button.chip[aria-pressed="true"] {
 .card summary { cursor: pointer; list-style-position: outside; }
 .card .name { font-weight: 700; overflow-wrap: anywhere; }
 .card .times { color: var(--muted); font-size: 0.9rem; }
+.card .slots { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.card .slot { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0.25rem 0; }
+.card .slot + .slot { border-top: 1px solid var(--soft-border); }
+.card .times-local, .card .times-utc { white-space: nowrap; }
 .card .links { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin-top: 0.5rem; }
 
 /* chips and badges: text label always present */
@@ -185,10 +233,13 @@ button.chip[aria-pressed="true"] {
   font-weight: 600;
 }
 .band, .tag { background: transparent; color: var(--muted); border-color: var(--soft-border); font-weight: 500; }
-.mode[data-mode="CW"] { background: var(--cw-bg); color: var(--cw-fg); }
-.mode[data-mode="SSB"] { background: var(--ssb-bg); color: var(--ssb-fg); }
-.mode[data-mode="DIGITAL"] { background: var(--digital-bg); color: var(--digital-fg); }
-.mode[data-mode="RTTY"] { background: var(--rtty-bg); color: var(--rtty-fg); }
+.mode-cw { background: var(--cw-bg); color: var(--cw-fg); }
+.mode-ssb { background: var(--ssb-bg); color: var(--ssb-fg); }
+.mode-fm { background: var(--fm-bg); color: var(--fm-fg); }
+.mode-am { background: var(--am-bg); color: var(--am-fg); }
+.mode-digital { background: var(--digital-bg); color: var(--digital-fg); }
+.mode-rtty { background: var(--rtty-bg); color: var(--rtty-fg); }
+.mode-sstv { background: var(--sstv-bg); color: var(--sstv-fg); }
 .badge[data-state="live"] { background: var(--live-bg); color: var(--live-fg); }
 .badge[data-state="soon"] { background: var(--soon-bg); color: var(--soon-fg); }
 .badge:empty { display: none; }
@@ -197,7 +248,6 @@ button.chip[aria-pressed="true"] {
 #empty { padding: 2rem 0; text-align: center; color: var(--muted); }
 
 footer { color: var(--muted); font-size: 0.875rem; border-top: 1px solid var(--soft-border); margin-top: 1rem; }
-.footer-links { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin-top: 0.25rem; }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; transition: none; animation: none; }
