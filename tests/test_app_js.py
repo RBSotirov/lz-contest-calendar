@@ -11,7 +11,7 @@ import pytest
 
 from conftest import FIXTURE_NOW
 from lzcc.parse import Contest, Occurrence, Window
-from lzcc.render import RenderStatus, render_pages
+from lzcc.render import UTC_ZONES, RenderStatus, render_pages
 
 ROOT = Path(__file__).parent.parent
 JS_TEST = ROOT / "tests" / "js" / "app_logic.test.js"
@@ -79,7 +79,19 @@ def test_js_logic_matches_server_grouping(tmp_path: Path) -> None:
     sessions, days = _extract(page)
     parity = tmp_path / "parity.json"
     parity.write_text(
-        json.dumps({"tz": CFG["timezone"], "nowMs": int(NOW.timestamp() * 1000), "sessions": sessions, "days": days}),
+        json.dumps(
+            {
+                "tz": CFG["timezone"],
+                "nowMs": int(NOW.timestamp() * 1000),
+                "sessions": sessions,
+                "days": days,
+                "refresh": {
+                    "iso": _first(r'<time datetime="([^"]+)"', page),
+                    "text": _first(r'<time datetime="[^"]+">(.*?)</time>', page),
+                },
+                "utcZones": sorted(UTC_ZONES),
+            }
+        ),
         encoding="utf-8",
     )
     result = subprocess.run(["node", str(JS_TEST), str(parity)], capture_output=True, text=True, timeout=60)

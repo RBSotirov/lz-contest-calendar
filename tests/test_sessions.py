@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from conftest import FIXTURE_NOW
 from lzcc.parse import Contest, Occurrence, Window
 from lzcc.render import RenderStatus, render_pages
@@ -97,6 +99,35 @@ def test_different_contests_on_one_day_are_not_merged() -> None:
     cards = _cards(_page(occs))
     assert len(cards) == 2
     assert 'data-contest="7"' in cards[0] and 'data-contest="8"' in cards[1]
+
+
+def _utc_page(occs: list[Occurrence], zone: str = "UTC") -> str:
+    cfg = {"timezone": zone, "title": "Contests"}
+    return render_pages(occs, cfg, NOW, RenderStatus(last_refresh=NOW))["en/index.html"].decode("utf-8")
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Etc/UTC"])
+def test_utc_site_zone_shows_a_single_card_time_once(zone: str) -> None:
+    (card,) = _cards(_utc_page(_occs("7", "Solo", _windows(13)), zone))
+    assert '<span class="times">13:00–15:00 UTC</span>' in card
+    assert "· UTC" not in card
+    assert '<dt class="when">UTC</dt><dd class="when">1 Dec 13:00 – 1 Dec 15:00</dd>' in card
+    assert "Local time" not in card
+    assert '<span class="slot-utc">1 Dec 13:00 – 1 Dec 15:00</span> UTC' in card
+    assert "slot-local" not in card
+
+
+def test_utc_site_zone_shows_session_times_once() -> None:
+    (card,) = _cards(_utc_page(_occs("7", "Multi", _windows(13, 17))))
+    assert '<span class="times"><span class="times-utc">13:00, 17:00</span> UTC</span>' in card
+    assert "times-local" not in card and "slot-local" not in card
+    assert "Add to Google Calendar 17:00</a>" in card
+
+
+def test_other_site_zone_keeps_both_times() -> None:
+    (card,) = _cards(_utc_page(_occs("7", "Solo", _windows(13)), "Europe/London"))
+    assert '<span class="times">13:00–15:00 · UTC 13:00–15:00</span>' in card
+    assert '<dt class="when">Local time</dt>' in card
 
 
 def test_bulgarian_slot_label_is_localised() -> None:

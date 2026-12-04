@@ -121,7 +121,8 @@ attaches labels such as `qrp-friendly` or `LZ` to contest names by regex; they a
   running, otherwise the countdown to the next slot. The duration is shown only when all slots have
   the same length.
 - Colour-coded mode chips in groups (CW, SSB, AM, FM, the digital modes FT8/FT4/DIGITAL/PSK sharing
-  one colour, RTTY, SSTV) with a legend; colours must keep WCAG AA contrast in both themes and not
+  one colour, RTTY, SSTV) with a legend that lists only the modes of the contests on the page (not
+  of the filtered view, so it does not change while filtering; no legend when none is known); colours must keep WCAG AA contrast in both themes and not
   be the only carrier of meaning (chips also have text).
 
 ### Interactions (progressive enhancement)
@@ -134,7 +135,8 @@ vanilla JS (no frameworks, no CDN, no external requests) adds:
 - **Live status badges** that update every minute from the times embedded in `data-*` attributes.
 - **Theme toggle** remembered in `localStorage` (wrapped in try/catch; works without it).
 - **Visitor time zone**: by default the times are shown in the visitor's own time zone (UTC stays
-  as the secondary time). A note under the header names the zone in use and has a toggle to switch
+  as the secondary time; when the zone shown is UTC the time is shown once, followed by "UTC"). The
+  header's "last refresh" time follows the zone shown. A note under the header names the zone in use and has a toggle to switch
   to the site's `display.timezone` and back; the choice is kept in `localStorage` under `lzcc-tz`
   (try/catch). Switching rebuilds the day groups and session cards in the browser. Without
   JavaScript the page keeps the server-rendered times in the display time zone.
@@ -211,6 +213,9 @@ Written to `OUTPUT_DIR` (default `/data/public`), atomically (temp file, then re
   `Content-Type`, `Cache-Control: max-age=300` for HTML, and security headers
   (`Content-Security-Policy` allowing only inline script/style of the page itself,
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`).
+- Site files shipped with the code (not in `OUTPUT_DIR`): `/favicon.svg` (a plain SVG calendar
+  icon, linked with `<link rel="icon">`), `/favicon.ico` (a 32 px PNG-in-ICO, so browsers that ask for
+  it get `200`) and `/robots.txt` (`Allow: /`). The CSP's `img-src 'self' data:` already covers them.
 - First start: until the first successful refresh, `/` and `/en/` answer `503` with
   `Retry-After: 60` and a bilingual "first refresh in progress" page. That page is never cached
   and never written to the output directory. `/en` without a slash redirects to `/en/`.
@@ -255,6 +260,8 @@ Written to `OUTPUT_DIR` (default `/data/public`), atomically (temp file, then re
   and legend), `tests/test_theme_icon.py` (theme toggle icon), `tests/test_filter_panel.py` (mobile
   filter panel), and `tests/test_app_js.py` plus `tests/js/app_logic.test.js` (the page script's
   visitor time zone and session grouping logic, run with Node when it is installed).
+- Also cover the UTC-once card times, the last-refresh time in the visitor's zone, the
+  legend limited to the modes on the page, and the site files (`/favicon.svg`, `/favicon.ico`, `/robots.txt`).
 
 ## Out of scope (v1)
 

@@ -3,7 +3,8 @@
 Only ``GET`` and ``HEAD`` are served; every other standard method answers 405. Paths are percent-decoded
 once, checked segment by segment (no ``..``, no dot-files, no NUL or backslash) and the resolved file must
 stay inside the output directory (symlink escapes included). Directories are never listed. Request lines are
-not logged because the private ICS token is part of the path.
+not logged because the private ICS token is part of the path. The one exception to "output directory only" is
+the shipped ``/favicon.svg``, ``/favicon.ico`` and ``/robots.txt``, which come from ``templates/``.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-from lzcc.render import inline_hashes, render_starting_pages
+from lzcc.render import TEMPLATES_DIR, inline_hashes, render_starting_pages
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +29,13 @@ _TYPES: dict[str, tuple[str, str | None]] = {
     ".html": ("text/html; charset=utf-8", "max-age=300"),
     ".ics": ("text/calendar; charset=utf-8", "no-cache"),
     ".json": ("application/json", None),
+}
+
+# Site files shipped with the code, not generated: request path -> (file in templates/, Content-Type, Cache-Control)
+_STATIC: dict[str, tuple[str, str, str]] = {
+    "/favicon.svg": ("favicon.svg", "image/svg+xml", "max-age=86400"),
+    "/favicon.ico": ("favicon.ico", "image/x-icon", "max-age=86400"),
+    "/robots.txt": ("robots.txt", "text/plain; charset=utf-8", "max-age=86400"),
 }
 
 
@@ -117,6 +125,11 @@ class _Handler(BaseHTTPRequestHandler):
     def _serve_path(self) -> None:
         if urlsplit(self.path).path == "/healthz":
             self._healthz()
+            return
+        static = _STATIC.get(urlsplit(self.path).path)
+        if static is not None:
+            name, content_type, cache = static
+            self._respond(HTTPStatus.OK, (TEMPLATES_DIR / name).read_bytes(), content_type, {"Cache-Control": cache})
             return
         parsed = _split_path(self.path)
         if parsed is None:

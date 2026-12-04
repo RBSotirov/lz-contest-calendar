@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import struct
 import threading
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from lzcc.render import inline_hashes, render_starting_pages
+from lzcc.render import TEMPLATES_DIR, inline_hashes, render_starting_pages
 from lzcc.server import is_stale, make_server
 
 SECRET = "TOP-SECRET-OUTSIDE-CONTENT"
@@ -216,6 +217,38 @@ def test_content_types_and_cache(client: Client, out: Path) -> None:
     assert h["content-type"] == "application/json"
     assert client.get("/notes.txt")[0] == 404
     assert client.get("/noext")[0] == 404
+
+
+@pytest.mark.parametrize(
+    ("path", "content_type", "start"),
+    [
+        ("/favicon.svg", "image/svg+xml", b"<svg "),
+        ("/favicon.ico", "image/x-icon", b"\x00\x00\x01\x00"),
+        ("/robots.txt", "text/plain; charset=utf-8", b"User-agent: *\nAllow: /"),
+    ],
+)
+def test_site_files_are_served_from_the_code_not_the_output_dir(
+    client: Client, out: Path, path: str, content_type: str, start: bytes
+) -> None:
+    assert list(out.iterdir()) == []
+    status, headers, body = client.get(path)
+    assert status == 200 and body.startswith(start)
+    assert headers["content-type"] == content_type
+    assert headers["cache-control"] == "max-age=86400"
+    assert headers["content-security-policy"] == _csp()
+    assert client.request("HEAD", path)[2] == b""
+    assert client.request("POST", path)[0] == 405
+
+
+def test_favicon_ico_is_a_32px_png_icon() -> None:
+    ico = (TEMPLATES_DIR / "favicon.ico").read_bytes()
+    reserved, kind, count = struct.unpack_from("<HHH", ico)
+    assert (reserved, kind, count) == (0, 1, 1)
+    assert ico[6:8] == bytes([32, 32])
+    size, offset = struct.unpack_from("<II", ico, 14)
+    assert offset == 22 and offset + size == len(ico)
+    assert ico[offset : offset + 8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack_from(">II", ico, offset + 16) == (32, 32)
 
 
 def test_head_has_headers_and_no_body(client: Client, out: Path) -> None:
