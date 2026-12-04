@@ -60,6 +60,8 @@ filters:
   clear: "Изчисти филтрите"
 empty: "Няма състезания, които отговарят на избора."
 js:
+  utc: "UTC"
+  local: "Местно време"
   filters: "Филтри"
   filters_btn: "Филтри ({n})"
   live_now: "в ход"

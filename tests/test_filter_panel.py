@@ -1,10 +1,12 @@
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 import yaml
 
 from conftest import FIXTURE_NOW
+from lzcc.parse import Contest, Occurrence, Window
 from lzcc.render import RenderStatus, render_pages
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +14,10 @@ CFG = {"timezone": "Europe/Sofia", "title": "Contests"}
 
 
 def _pages() -> dict[str, str]:
-    out = render_pages([], CFG, FIXTURE_NOW, RenderStatus(last_refresh=FIXTURE_NOW))
+    start = FIXTURE_NOW + timedelta(hours=3)
+    window = Window(start, start + timedelta(hours=2))
+    contest = Contest("1", "Test Contest", (window,), None, frozenset({"CW"}), frozenset({"40m"}))
+    out = render_pages([Occurrence(contest, window)], CFG, FIXTURE_NOW, RenderStatus(last_refresh=FIXTURE_NOW))
     return {k: v.decode("utf-8") for k, v in out.items()}
 
 

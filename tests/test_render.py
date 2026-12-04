@@ -252,14 +252,37 @@ def test_ft8_chip_carries_the_digital_group_class() -> None:
     assert 'data-mode="FT8"' in html.split('class="card"')[1]
 
 
-@pytest.mark.parametrize("page", ["index.html", "en/index.html"])
-def test_legend_lists_every_group(page: str) -> None:
-    html = pages([occ()])[page]
+def _legend_groups(html: str) -> list[str]:
     legend = re.search(r'<ul class="legend".*?</ul>', html, re.DOTALL)
-    assert legend is not None
-    for group, _ in LEGEND:
-        assert f'<li class="mode-{group}">' in legend.group(0)
-    assert len(re.findall(r"<li ", legend.group(0))) == len(LEGEND)
+    return re.findall(r'<li class="mode-(\w+)">', legend.group(0)) if legend else []
+
+
+@pytest.mark.parametrize("page", ["index.html", "en/index.html"])
+def test_legend_lists_only_the_modes_on_the_page(page: str) -> None:
+    occs = [
+        occ("A", cid="1", modes=frozenset({"CW"})),
+        occ("B", cid="2", modes=frozenset({"FT8", "PSK"})),
+        occ("C", cid="3", modes=frozenset({"SSTV"})),
+        # an ended contest is not on the page, so its mode is not in the legend
+        occ("D", NOW - timedelta(hours=5), 2, cid="4", modes=frozenset({"RTTY"})),
+    ]
+    assert _legend_groups(pages(occs)[page]) == ["cw", "digital", "sstv"]
+    every = ("CW", "SSB", "AM", "FM", "FT8", "RTTY", "SSTV")
+    all_modes = [occ(m, cid=m, modes=frozenset({m})) for m in every]
+    assert [g for g, _ in LEGEND] == _legend_groups(pages(all_modes)[page])
+
+
+def test_legend_is_left_out_without_known_modes() -> None:
+    assert 'class="legend"' not in pages([])["en/index.html"]
+    assert 'class="legend"' not in pages([occ(modes=frozenset())])["en/index.html"]
+    assert 'class="legend"' not in pages([occ(modes=frozenset({"OTHER"}))])["en/index.html"]
+
+
+def test_favicon_and_robots_are_linked_from_every_page() -> None:
+    first_start = render_starting_pages()
+    for html in [*pages([occ()]).values(), *(p.decode("utf-8") for p in first_start.values())]:
+        assert '<link rel="icon" href="/favicon.svg" type="image/svg+xml">' in html
+        assert '<link rel="icon" href="/favicon.ico" sizes="32x32">' in html
 
 
 def test_language_switch_links() -> None:

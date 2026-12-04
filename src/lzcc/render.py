@@ -70,6 +70,10 @@ LEGEND = (
     ("rtty", "legend.rtty"),
     ("sstv", "legend.sstv"),
 )
+# Zone names whose clock is UTC: a card shows its time once, followed by "UTC". Keep in step with UTC_ZONES in app.js.
+UTC_ZONES = frozenset(
+    {"UTC", "Etc/UTC", "Etc/UCT", "UCT", "Etc/Universal", "Universal", "Etc/Zulu", "Zulu", "Etc/GMT", "GMT"}
+)
 _BAND_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(cm|m)", re.IGNORECASE)
 _SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?…])\s+")
 
@@ -381,6 +385,7 @@ def _render_one(
     all_cards = [c for d in days for c in d["cards"]]
     modes = sorted({m for c in all_cards for m in c["modes"]}, key=_mode_key)
     bands = sorted({b for c in all_cards for b in c["bands"]}, key=_band_key)
+    used_groups = {MODE_GROUPS[m] for m in modes if m in MODE_GROUPS}
 
     langs = [
         {
@@ -407,7 +412,8 @@ def _render_one(
             header_links=_header_links(footer, lang, t),
             modes=modes,
             mode_groups=MODE_GROUPS,
-            legend=LEGEND,
+            legend=[row for row in LEGEND if row[0] in used_groups],
+            utc_only=tz.key in UTC_ZONES,
             bands=bands,
             i18n_json=Markup(_json_for_script(strings["js"])),
             script=Markup(_asset_bytes("app.js").decode("utf-8")),

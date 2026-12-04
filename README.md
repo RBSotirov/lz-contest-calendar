@@ -106,6 +106,7 @@ label contests yourself. For the exact filtering rules see [SPEC.md](SPEC.md).
   with `Retry-After: 60` and a "first refresh in progress" page. `/en` without a slash redirects to
   `/en/`.
 - `/<ICS_TOKEN>/contests.ics` private ICS feed.
+- `/favicon.svg`, `/favicon.ico` and `/robots.txt` (allows all) are served from the code, not from the output directory.
 - `/status.json` static file with the last refresh time and counts. Its `stale` value is the one
   written at refresh time, so it can lag behind `/healthz`. It also lists `warnings`, for example a skipped entry of
   `data/extra_contests.yaml`.

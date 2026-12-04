@@ -13,6 +13,8 @@ const T = {
   tomorrow: "Tomorrow",
   day_label: "{weekday}, {month} {day}",
   weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  utc: "UTC",
+  local: "Local time",
   months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
 };
 
@@ -148,12 +150,57 @@ const now = utc(2026, 12, 1, 6, 0);
   assert.deepStrictEqual(LZ.activeZone(SOFIA, undefined, "visitor"), { zone: SOFIA, switchable: false });
 }
 
+// stamp: the header's last refresh, converted like every other time.
+{
+  const at = utc(2026, 12, 1, 22, 30);
+  assert.strictEqual(LZ.stamp(at, "UTC", T.months), "1 Dec 22:30");
+  assert.strictEqual(LZ.stamp(at, SOFIA, T.months), "2 Dec 00:30");
+  assert.strictEqual(LZ.stamp(at, LA, T.months), "1 Dec 14:30");
+}
+
+// UTC zones: the UTC time is shown once, followed by the label.
+{
+  for (const zone of ["UTC", "Etc/UTC", "GMT"]) assert.ok(LZ.isUtc(zone), zone);
+  for (const zone of [SOFIA, LA, "Europe/London", "", undefined]) assert.ok(!LZ.isUtc(zone), String(zone));
+  assert.deepStrictEqual(LZ.activeZone("UTC", "Etc/UTC", "visitor"), { zone: "UTC", switchable: false });
+  assert.deepStrictEqual(LZ.activeZone(SOFIA, "UTC", "visitor"), { zone: "UTC", switchable: true });
+  assert.deepStrictEqual(LZ.activeZone("UTC", SOFIA, "visitor"), { zone: SOFIA, switchable: true });
+
+  const text = (parts) => parts.map((p) => p.text).join("");
+  const one = [{ start: sec(utc(2026, 12, 1, 20, 0)), end: sec(utc(2026, 12, 1, 21, 0)) }];
+  const two = one.concat([{ start: sec(utc(2026, 12, 1, 22, 0)), end: sec(utc(2026, 12, 1, 23, 0)) }]);
+  assert.strictEqual(text(LZ.timesParts(one, "UTC", T.months, "UTC")), "20:00\u201321:00 UTC");
+  assert.strictEqual(text(LZ.timesParts(one, SOFIA, T.months, "UTC")), "22:00\u201323:00 \u00b7 UTC 20:00\u201321:00");
+  assert.strictEqual(text(LZ.timesParts(two, "UTC", T.months, "UTC")), "20:00, 22:00 UTC");
+  assert.strictEqual(text(LZ.timesParts(two, SOFIA, T.months, "UTC")), "22:00, 00:00 \u00b7 UTC 20:00, 22:00");
+  assert.deepStrictEqual(
+    LZ.timesParts(two, "UTC", T.months, "UTC").map((p) => p.cls),
+    ["times-utc", null]
+  );
+  assert.deepStrictEqual(
+    LZ.timesParts(two, SOFIA, T.months, "UTC").map((p) => p.cls),
+    ["times-local", null, "times-utc"]
+  );
+  assert.strictEqual(text(LZ.slotParts(one[0], "UTC", T.months, "UTC")), "1 Dec 20:00 \u2013 1 Dec 21:00 UTC");
+  assert.deepStrictEqual(
+    LZ.slotParts(one[0], SOFIA, T.months, "UTC").map((p) => p.cls),
+    ["slot-local", null, "slot-utc"]
+  );
+  assert.deepStrictEqual(LZ.whenRows(one[0], "UTC", T.months, T), [["UTC", "1 Dec 20:00 \u2013 1 Dec 21:00"]]);
+  assert.deepStrictEqual(LZ.whenRows(one[0], SOFIA, T.months, T), [
+    ["Local time", "1 Dec 22:00 \u2013 1 Dec 23:00"],
+    ["UTC", "1 Dec 20:00 \u2013 1 Dec 21:00"],
+  ]);
+}
+
 // Parity with the server-rendered page (JSON written by tests/test_app_js.py).
 if (process.argv[2]) {
   const data = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
   assert.ok(data.days.length > 0 && data.sessions.length > 0, "parity fixture is empty");
   const got = LZ.groupSessions(data.sessions, data.tz, data.nowMs);
   assert.deepStrictEqual(got, data.days);
+  assert.deepStrictEqual([...LZ.UTC_ZONES].sort(), data.utcZones, "UTC_ZONES differ from render.UTC_ZONES");
+  assert.strictEqual(LZ.stamp(Date.parse(data.refresh.iso), data.tz, T.months), data.refresh.text);
 }
 
 console.log("app_logic: ok");

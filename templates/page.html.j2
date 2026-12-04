@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>{{ title }}</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
 <style>{{ style }}</style>
 </head>
 <body>
@@ -36,10 +38,12 @@
         <input type="search" id="q" placeholder="{{ t('filters.search_placeholder') }}" aria-label="{{ t('filters.search_label') }}">
         <button type="button" id="clear">{{ t('filters.clear') }}</button>
       </div>
+      {% if legend %}
       <ul class="legend" aria-label="{{ t('legend.title') }}">
         {% for group, key in legend %}<li class="mode-{{ group }}">{{ t(key) }}</li>
         {% endfor %}
       </ul>
+      {% endif %}
     </div>
   </div>
   {% for day in days %}
@@ -51,15 +55,15 @@
         <summary>
           <span class="name">{{ c.name }}</span>
           <span class="badge" data-state="{{ c.badge_state }}">{{ c.badge_text }}</span><br>
-          <span class="times">{% if c.slots|length > 1 %}<span class="times-local">{{ c.times_local }}</span> · {{ t('utc') }} <span class="times-utc">{{ c.times_utc }}</span>{% else %}{{ c.times_local }} · {{ t('utc') }} {{ c.times_utc }}{% endif %}</span><br>
+          <span class="times">{% if utc_only %}{% if c.slots|length > 1 %}<span class="times-utc">{{ c.times_utc }}</span>{% else %}{{ c.times_utc }}{% endif %} {{ t('utc') }}{% elif c.slots|length > 1 %}<span class="times-local">{{ c.times_local }}</span> · {{ t('utc') }} <span class="times-utc">{{ c.times_utc }}</span>{% else %}{{ c.times_local }} · {{ t('utc') }} {{ c.times_utc }}{% endif %}</span><br>
           {% for m in c.modes %}<span class="mode{% if m in mode_groups %} mode-{{ mode_groups[m] }}{% endif %}" data-mode="{{ m }}">{{ m }}</span>{% endfor %}
           {% for b in c.bands %}<span class="band">{{ b }}</span>{% endfor %}
           {% for tag in c.tags %}<span class="tag">{{ tag }}</span>{% endfor %}
           {% if c.needs_review %}<span class="review">{{ t('needs_review') }}</span>{% endif %}
         </summary>
         <dl>
-          {% if c.slots|length == 1 %}<dt>{{ t('local') }}</dt><dd>{{ c.slots[0].local_full }}</dd>
-          <dt>{{ t('utc') }}</dt><dd>{{ c.slots[0].utc_full }}</dd>{% endif %}
+          {% if c.slots|length == 1 %}{% if not utc_only %}<dt class="when">{{ t('local') }}</dt><dd class="when">{{ c.slots[0].local_full }}</dd>
+          {% endif %}<dt class="when">{{ t('utc') }}</dt><dd class="when">{{ c.slots[0].utc_full }}</dd>{% endif %}
           {% if c.duration %}<dt>{{ t('duration') }}</dt><dd>{{ c.duration }}</dd>{% endif %}
           {% if c.organizer %}<dt>{{ t('organizer_label') }}</dt><dd>{{ c.organizer }}</dd>{% endif %}
           {% if c.exchange %}<dt>{{ t('exchange_label') }}</dt><dd>{{ c.exchange }}</dd>{% endif %}
@@ -70,7 +74,7 @@
         <ul class="slots">
           {% for s in c.slots %}
           <li class="slot" data-start="{{ s.start }}" data-end="{{ s.end }}">
-            <span class="slot-local">{{ s.local_full }}</span> · {{ t('utc') }} <span class="slot-utc">{{ s.utc_full }}</span>
+            {% if utc_only %}<span class="slot-utc">{{ s.utc_full }}</span> {{ t('utc') }}{% else %}<span class="slot-local">{{ s.local_full }}</span> · {{ t('utc') }} <span class="slot-utc">{{ s.utc_full }}</span>{% endif %}
             <a href="{{ s.gcal_url }}" target="_blank" rel="noopener noreferrer">{{ t('links.gcal') }}{% if c.slots|length > 1 %} {{ s.local_clock }}{% endif %}</a>
           </li>
           {% endfor %}

@@ -60,6 +60,8 @@ filters:
   clear: "Clear filters"
 empty: "No contests match your selection."
 js:
+  utc: "UTC"
+  local: "Local time"
   filters: "Filters"
   filters_btn: "Filters ({n})"
   live_now: "live now"
